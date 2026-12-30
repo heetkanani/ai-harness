@@ -49,7 +49,7 @@ def load_config(env_file: Path = Path(".env")) -> Config:
     return Config(
         base_url=settings.get("HARNESS_BASE_URL", default.base_url).rstrip("/"),
         model=settings.get("HARNESS_MODEL", default.model),
-        api_key=settings.get("HARNESS_API_KEY", default.api_key),
+        api_key=settings.get("HARNESS_API_KEY", default.api_key).strip(),
         reasoning_effort=settings.get("HARNESS_REASONING_EFFORT", default.reasoning_effort),
         timeout_seconds=int(settings.get("HARNESS_TIMEOUT", default.timeout_seconds)),
     )

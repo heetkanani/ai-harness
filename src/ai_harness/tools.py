@@ -92,9 +92,16 @@ class Workspace:
                 raise ToolError("File names can't contain ':' or end with a dot or space.")
         if is_secret(full.name.lower()):
             raise ToolError(f"{full.name} may hold secrets, so it is not allowed.")
-        if self.protected and full.is_relative_to(self.protected):
+        if any(self.is_protected(folder) for folder in (full, *full.parents)):
             raise ToolError("The harness's own settings folder is off limits.")
         return full
+
+    def is_protected(self, folder: Path) -> bool:
+        # samefile, because on a Mac ".AI-HARNESS" and ".ai-harness" are the same folder.
+        try:
+            return self.protected is not None and folder.samefile(self.protected)
+        except OSError:
+            return False  # One of them doesn't exist.
 
     def path_target(self, arguments: dict) -> str:
         """The real path, so "a/../secret.txt" is checked as "secret.txt"."""
@@ -109,7 +116,11 @@ class Workspace:
             here = Path(current)
             # A folder that is really a link could lead outside the workspace, so skip those.
             folders[:] = sorted(
-                f for f in folders if f not in SKIPPED_FOLDERS and (here / f).resolve() == here / f
+                f
+                for f in folders
+                if f not in SKIPPED_FOLDERS
+                and (here / f).resolve() == here / f
+                and not self.is_protected(here / f)
             )
             for name in sorted(files):
                 if len(found) == MAX_FILES_LISTED:

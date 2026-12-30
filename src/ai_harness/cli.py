@@ -1,20 +1,31 @@
 """The terminal interface: reads your input, shows progress, asks for approval."""
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
 
 from .agent import Agent
-from .config import home_folder, load_config
+from .config import Config, home_folder, load_config
 from .model import Model, ModelError, Reply
 from .permissions import RulesError, load_permissions
 from .prompt import build_system_prompt
+from .sessions import (
+    Session,
+    SessionError,
+    Summary,
+    brief,
+    describe_log,
+    find_session,
+    list_sessions,
+    one_line,
+)
 from .tools import Tool, Workspace
 
 HELP = (
-    "Commands: /new starts a fresh conversation, /rules shows permissions, /exit quits. "
-    "Ctrl+C stops the current task."
+    "Commands: /new starts a fresh conversation, /log shows every step so far, "
+    "/rules shows permissions, /exit quits. Ctrl+C stops the current task."
 )
 
 
@@ -63,12 +74,14 @@ class Progress:
             print(f"  {printable(reply.message['content'].strip())}")
 
     def tool(self, name: str, arguments: str, result: str) -> None:
-        def one_line(text: str) -> str:
-            text = printable(" ".join(text.split()))
-            return text[:100] + ("..." if len(text) > 100 else "")
-
-        print(f"  [tool: {name} {one_line(arguments)}]")
-        print(f"      -> {one_line(result)}")
+        shown = brief(arguments, 100)
+        if name == "run_command":  # Never shortened: it may have run without asking you.
+            try:
+                shown = one_line(str(json.loads(arguments)["command"]))
+            except (ValueError, KeyError, TypeError, RecursionError):
+                pass
+        print(f"  [tool: {printable(brief(name, 100))} {printable(shown)}]")
+        print(f"      -> {printable(brief(result, 100))}")
 
 
 def main() -> int:
@@ -80,12 +93,94 @@ def main() -> int:
     parser.add_argument(
         "-w", "--workspace", type=Path, default=Path("."), help="Folder to work in (default: here)."
     )
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument(
+        "-c", "--continue", dest="latest", action="store_true",
+        help="Continue the last conversation in this workspace.",
+    )
+    which.add_argument("-r", "--resume", metavar="ID", help="Continue a specific conversation.")
+    which.add_argument("--sessions", action="store_true", help="List saved conversations and exit.")
+    which.add_argument("--log", metavar="ID", help="Show every step of a conversation and exit.")
     args = parser.parse_args()
     if not args.workspace.is_dir():
         parser.error(f"'{args.workspace}' is not a folder.")
+    if args.task and (args.sessions or args.log is not None):
+        parser.error("--sessions and --log only show information, so they can't be used with a task.")
+
+    try:
+        return start(args)
+    except SessionError as error:
+        print(f"Session problem: {printable(str(error))}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        return 130
+
+
+def print_sessions(folder: Path) -> None:
+    sessions = list_sessions(folder)
+    if not sessions:
+        print("No saved conversations yet.")
+    for s in sessions[:20]:
+        when = s.last_used[:16].replace("T", " ")
+        print(printable(one_line(f"{s.id}  {when}  {len(s.requests)} request(s)  {s.workspace}")))
+        print(f"    {printable(brief(s.requests[0], 80)) if s.requests else '(empty)'}")
+    if len(sessions) > 20:
+        print(f"({len(sessions) - 20} older ones are in {folder})")
+
+
+def choose_session(args: argparse.Namespace, folder: Path, root: Path) -> Summary | None:
+    """The earlier conversation to continue, or None for a new one."""
+    if args.resume is not None:
+        chosen = find_session(folder, args.resume)
+        if chosen.workspace != root:
+            raise SessionError(f'That conversation belongs to another folder. Add: -w "{chosen.workspace}"')
+        return chosen
+    if args.latest:
+        for summary in list_sessions(folder):
+            if summary.workspace == root and summary.messages:
+                return summary
+        print("No earlier conversation in this workspace, so this is a new one.")
+    return None
+
+
+def open_session(args: argparse.Namespace, folder: Path, root: Path, config: Config) -> tuple[Session, list[dict]]:
+    """Returns the session to save to, and the earlier messages to continue from."""
+    chosen = choose_session(args, folder, root)
+    if chosen is None:
+        return Session.new(folder, root, config.model, config.base_url), []
+
+    if chosen.servers and config.base_url not in chosen.servers:
+        print("This conversation was held with: " + printable(", ".join(sorted(chosen.servers))))
+        print(f"Continuing sends all of it to: {printable(config.base_url)}")
+        try:
+            agreed = input("Continue? [y/N] ").strip().lower() in ("y", "yes")
+        except EOFError:
+            agreed = False
+        if not agreed:
+            raise SessionError("Not continued, so nothing was sent.")
+
+    session = Session(chosen.path, root, config.model, config.base_url)
+    session.write("resumed", model=config.model, server=config.base_url)
+    print(f"Continuing {session.id} ({len(chosen.messages)} earlier messages)")
+    asked = [m.get("content") for m in chosen.messages if m.get("role") == "user"]
+    if asked:
+        print(f"  You last asked: {printable(brief(asked[-1], 100))}")
+        print(f"  It answered: {printable(brief(chosen.messages[-1].get('content'), 100))}")
+    return session, chosen.messages
+
+
+def start(args: argparse.Namespace) -> int:
+    home = home_folder()
+    folder = home / "sessions"
+    if args.sessions:
+        print_sessions(folder)
+        return 0
+    if args.log is not None:
+        print(printable(describe_log(find_session(folder, args.log).path)))
+        return 0
 
     config = load_config()
-    home = home_folder()
     workspace = Workspace(args.workspace, protected=home)
     tools = workspace.tools()
     try:
@@ -105,33 +200,49 @@ def main() -> int:
         on_tool=progress.tool,
     )
 
-    print(f"Model: {config.model} at {config.base_url}")
-    print(f"Workspace: {workspace.root}")
+    print(printable(one_line(f"Model: {config.model} at {config.base_url}")))
+    print(printable(one_line(f"Workspace: {workspace.root}")))
     print(f"Rules: {permissions.source}")
 
-    if args.task:
-        return 0 if run_turn(agent, args.task) else 1
+    session, earlier = open_session(args, folder, workspace.root, config)
+    try:
+        agent.log = session.write
+        agent.reset(earlier)
 
-    print(HELP)
-    while True:
-        try:
-            text = input("\nYou: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return 0
-        if not text:
-            continue
-        if text == "/exit":
-            return 0
-        if text == "/new":
-            agent.reset()
-            print("Started a new conversation.")
-        elif text == "/rules":
-            print(printable(permissions.describe()))
-        elif text.startswith("/"):
-            print(HELP)
-        else:
-            run_turn(agent, text)
+        if args.task:
+            return 0 if run_turn(agent, args.task) else 1
+
+        print(HELP)
+        while True:
+            try:
+                text = input("\nYou: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                try:  # On Windows, Ctrl+C can arrive just after the prompt has ended.
+                    time.sleep(0.2)
+                except KeyboardInterrupt:
+                    pass
+                print()
+                return 0
+            if not text:
+                continue
+            if text == "/exit":
+                return 0
+            if text == "/new":
+                session.close()
+                session = Session.new(folder, workspace.root, config.model, config.base_url)
+                agent.log = session.write
+                agent.reset()
+                print("Started a new conversation.")
+            elif text == "/log":
+                print(printable(describe_log(session.path)) if session.path.exists() else "Nothing yet.")
+            elif text == "/rules":
+                print(printable(permissions.describe()))
+            elif text.startswith("/"):
+                print(HELP)
+            else:
+                run_turn(agent, text)
+    finally:
+        session.close()
 
 
 def run_turn(agent: Agent, text: str) -> bool:
@@ -140,6 +251,8 @@ def run_turn(agent: Agent, text: str) -> bool:
         return True
     except ModelError as error:
         print(f"\nModel problem: {printable(str(error))}", file=sys.stderr)
+    except SessionError as error:
+        print(f"\nStopped, because this step can't be saved. {printable(str(error))}", file=sys.stderr)
     except KeyboardInterrupt:
         print("\nStopped.")
     return False
