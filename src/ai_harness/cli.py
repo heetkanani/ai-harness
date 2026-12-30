@@ -22,10 +22,13 @@ def printable(text: str) -> str:
 def ask_approval(tool: Tool, arguments: dict) -> bool:
     print(f"\n  The model wants to use {tool.name}:")
     for name, value in arguments.items():
-        lines = printable(value).split("\n")
-        print(f"    {name}: {lines[0]}")
-        for line in lines[1:]:
-            print(f"      {line}")
+        lines = printable(value).splitlines()
+        if len(lines) <= 1:
+            print(f"    {name}: {''.join(lines)}")
+        else:  # Start on a new line, so the indentation of code stays readable.
+            print(f"    {name}:")
+            for line in lines:
+                print(f"      | {line}")
     try:
         return input("  Allow this? [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
