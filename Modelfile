@@ -1,0 +1,7 @@
+# Settings for the free local model. Create it with:
+#   ollama create ai-harness -f Modelfile
+FROM qwen3.5:4b
+
+# How much text the model can see at once, in tokens. Ollama's default on
+# computers without a big GPU is only 4096, which an agent fills very quickly.
+PARAMETER num_ctx 16384
