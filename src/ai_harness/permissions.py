@@ -171,7 +171,7 @@ def load_permissions(file: Path, tool_names: list[str]) -> Permissions:
     """Read the rules file, creating it with safe defaults the first time."""
     try:
         if not file.exists():
-            file.parent.mkdir(parents=True, exist_ok=True)
+            file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             file.write_text(json.dumps(DEFAULT_RULES, indent=2) + "\n", encoding="utf-8")
         rules = json.loads(file.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as error:

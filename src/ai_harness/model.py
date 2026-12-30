@@ -4,7 +4,9 @@ It uses the OpenAI-style `/chat/completions` format because Ollama, Claude and
 many other providers all accept it. Switching provider is a settings change.
 """
 
+import http.client
 import json
+import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -34,25 +36,30 @@ class Model:
         if self.config.reasoning_effort:
             body["reasoning_effort"] = self.config.reasoning_effort
 
-        data = self._post("/chat/completions", body)
+        data = in_background(lambda: self._post("/chat/completions", body))
         try:
             choice = data["choices"][0]
             raw = choice["message"]
-        except (KeyError, IndexError, TypeError):
-            raise ModelError(f"Unexpected reply from the model server: {str(data)[:300]}")
+            # Keep only the standard fields, so extras like "reasoning" aren't sent back.
+            message = {"role": "assistant", "content": str(raw.get("content") or "")}
+            if raw.get("tool_calls"):
+                message["tool_calls"] = [
+                    {**call, "function": {**call["function"]}} for call in raw["tool_calls"]
+                ]
+            usage = data.get("usage") or {}
+            return Reply(
+                message=message,
+                input_tokens=int(usage.get("prompt_tokens") or 0),
+                output_tokens=int(usage.get("completion_tokens") or 0),
+                cut_off=choice.get("finish_reason") == "length",
+            )
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+            raise ModelError(f"Unexpected reply from the model server: {self._hide_key(str(data))[:300]}")
 
-        # Keep only the standard fields, so extras like "reasoning" aren't sent back.
-        message = {"role": "assistant", "content": raw.get("content") or ""}
-        if raw.get("tool_calls"):
-            message["tool_calls"] = raw["tool_calls"]
-
-        usage = data.get("usage") or {}
-        return Reply(
-            message=message,
-            input_tokens=usage.get("prompt_tokens") or 0,
-            output_tokens=usage.get("completion_tokens") or 0,
-            cut_off=choice.get("finish_reason") == "length",
-        )
+    def _hide_key(self, text: str) -> str:
+        """Error messages are shown and saved, so the API key must not be in them."""
+        key = self.config.api_key
+        return text if key in ("", Config.api_key) else text.replace(key, "[key]")
 
     def _post(self, path: str, body: dict) -> dict:
         request = urllib.request.Request(
@@ -67,7 +74,10 @@ class Model:
             with urllib.request.urlopen(request, timeout=self.config.timeout_seconds) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")[:500]
+            try:
+                detail = self._hide_key(error.read().decode("utf-8", "replace"))[:500]
+            except (OSError, http.client.HTTPException):
+                detail = "(no details)"
             hint = ""
             if error.code == 401:
                 hint = "\nCheck HARNESS_API_KEY in your .env file."
@@ -84,5 +94,31 @@ class Model:
                 f"Could not reach {self.config.base_url} ({error.reason}). "
                 "If you are using a local model, is Ollama running?"
             )
-        except (ConnectionError, json.JSONDecodeError) as error:
-            raise ModelError(f"The connection to the model server failed: {error}")
+        except (OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError, RecursionError) as error:
+            raise ModelError(f"The reply from the model server was damaged or cut off: {type(error).__name__}")
+        except ValueError:
+            # Python's own message would contain the key, so don't pass it on.
+            raise ModelError("HARNESS_BASE_URL or HARNESS_API_KEY is not valid.") from None
+
+
+def in_background(work):
+    """Run `work` in a thread and wait for it in short steps.
+
+    Windows ignores Ctrl+C during one long wait. After Ctrl+C, the model may still
+    finish the reply it was writing, but the harness no longer waits for it.
+    """
+    outcome = {}
+
+    def run():
+        try:
+            outcome["value"] = work()
+        except BaseException as error:
+            outcome["error"] = error
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    while thread.is_alive():
+        thread.join(0.1)
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]

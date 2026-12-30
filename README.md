@@ -43,10 +43,13 @@ Run these from the `ai-harness` folder:
 ```shell
 uv run harness -w path/to/folder                      # chat about that folder
 uv run harness -w path/to/folder "Summarize notes.txt"  # do one task and exit
+uv run harness -w path/to/folder --continue           # continue the last conversation
+uv run harness --sessions                             # list saved conversations
+uv run harness --log ID                               # see every step of one
 ```
 
-In a chat, `/new` starts a fresh conversation, `/rules` shows your permission
-rules and `/exit` quits. Ctrl+C stops the current task.
+In a chat, `/new` starts a fresh conversation, `/log` shows every step so far,
+`/rules` shows your permission rules and `/exit` quits. Ctrl+C stops the current task.
 
 ## Safety
 
@@ -56,6 +59,8 @@ rules and `/exit` quits. Ctrl+C stops the current task.
 - Block rules catch common commands, not every possible way to do something.
 - Its file tools can't leave the folder you chose, and can't open `.env` files.
 - **A command you approve can do anything you can do on your computer.** Read it first.
+- Conversations are saved as plain text in `.ai-harness/sessions` in your home
+  folder, including the contents of files the agent read. Delete a file to remove one.
 - With a local model, your data stays on your computer. With an API key, your
   messages and any files the agent reads are sent to that provider.
 
@@ -63,7 +68,7 @@ rules and `/exit` quits. Ctrl+C stops the current task.
 
 - [x] Phase 1: [agent loop and basic tools](docs/phase-1-loop-and-tools.md)
 - [x] Phase 2: [permissions](docs/phase-2-permissions.md)
-- [ ] Phase 3: sessions and logs
+- [x] Phase 3: [sessions and logs](docs/phase-3-sessions-and-logs.md)
 - [ ] Phase 4: memory
 - [ ] Phase 5: context management
 - [ ] Phase 6: skills and hooks

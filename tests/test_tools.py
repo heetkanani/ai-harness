@@ -98,6 +98,12 @@ def test_harness_settings_are_off_limits(tmp_path):
         Workspace(tmp_path, protected=home).write_file(".ai-harness/permissions.json", "{}")
 
 
+def test_harness_folder_is_not_listed(tmp_path):
+    (tmp_path / "home" / "sessions").mkdir(parents=True)
+    (tmp_path / "home" / "sessions" / "private.jsonl").write_text("x")
+    assert Workspace(tmp_path, protected=tmp_path / "home").list_files() == "(no files)"
+
+
 def test_write_read_and_list(tmp_path):
     workspace = Workspace(tmp_path)
     workspace.write_file("notes/a.txt", "héllo")

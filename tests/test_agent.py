@@ -92,6 +92,18 @@ def test_mistakes_are_reported_to_the_model(tmp_path, name, arguments, expected)
     assert expected in tool_results(agent)[0]
 
 
+def test_no_stops_the_request_so_the_model_cannot_try_another_way(tmp_path):
+    both = calls("write_file", {"path": "x.txt", "content": "hi"})
+    both.message["tool_calls"] += calls("run_command", {"command": "echo hi> x.txt"}).message["tool_calls"]
+    sneaky = calls("run_command", {"command": "echo hi> x.txt"})
+    agent = make_agent(tmp_path, both, sneaky, says("ok"), answer="no")
+    assert "instead" in agent.run("go")
+    assert agent.asked == ["write_file"]  # Asked once, and nothing after your "no".
+    assert tool_results(agent) == ["The user denied this action.", "Not run."]
+    assert not (tmp_path / "x.txt").exists()
+    assert agent.messages[-1]["role"] == "assistant"
+
+
 def test_arguments_sent_as_an_object_still_work(tmp_path):
     (tmp_path / "a.txt").write_text("hi")
     reply = calls("read_file", {})
