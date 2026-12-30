@@ -5,12 +5,14 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 from .agent import Agent
 from .config import Config, home_folder, load_config
+from .memory import Memory, MemoryProblem
 from .model import Model, ModelError, Reply
 from .permissions import RulesError, load_permissions
-from .prompt import build_system_prompt
+from .prompt import build_opening
 from .sessions import (
     Session,
     SessionError,
@@ -21,23 +23,20 @@ from .sessions import (
     list_sessions,
     one_line,
 )
+from .text import printable
 from .tools import Tool, Workspace
 
 HELP = (
     "Commands: /new starts a fresh conversation, /log shows every step so far, "
-    "/rules shows permissions, /exit quits. Ctrl+C stops the current task."
+    "/rules shows permissions, /exit quits. Ctrl+C stops the current task.\n"
+    "Memory: /memory lists what is remembered, /remember TEXT adds a fact, /forget TEXT deletes one."
 )
-
-
-def printable(text: str) -> str:
-    """Replace control characters, so model text can't hide things on your screen."""
-    return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in text)
 
 
 def ask_approval(tool: Tool, arguments: dict, target: str) -> str:
     """Show exactly what will happen. `target` is the real path or command, shown last."""
-    thing = "command" if tool.name == "run_command" else "file"
-    shown = {k: v for k, v in arguments.items() if k not in ("path", "command")}
+    thing = tool.target_name
+    shown = {k: v for k, v in arguments.items() if k != tool.target_argument}
     shown[thing] = target
     print(f"\n  The model wants to use {tool.name}:")
     for name, value in shown.items():
@@ -74,14 +73,15 @@ class Progress:
             print(f"  {printable(reply.message['content'].strip())}")
 
     def tool(self, name: str, arguments: str, result: str) -> None:
-        shown = brief(arguments, 100)
+        limit = 400 if name in ("remember", "forget") else 100  # Facts are always shown in full.
+        shown = brief(arguments, limit)
         if name == "run_command":  # Never shortened: it may have run without asking you.
             try:
                 shown = one_line(str(json.loads(arguments)["command"]))
             except (ValueError, KeyError, TypeError, RecursionError):
                 pass
         print(f"  [tool: {printable(brief(name, 100))} {printable(shown)}]")
-        print(f"      -> {printable(brief(result, 100))}")
+        print(f"      -> {printable(brief(result, limit))}")
 
 
 def main() -> int:
@@ -182,17 +182,28 @@ def start(args: argparse.Namespace) -> int:
 
     config = load_config()
     workspace = Workspace(args.workspace, protected=home)
-    tools = workspace.tools()
+    memory = Memory(home / "memory.md")
+    tools = workspace.tools() + memory.tools()
     try:
         permissions = load_permissions(home / "permissions.json", [tool.name for tool in tools])
     except RulesError as error:
         print(f"Problem with your permission rules: {error}", file=sys.stderr)
         return 2
+
+    def opening() -> list[dict]:
+        return build_opening(workspace.root, memory.for_prompt()[0])
+
+    try:
+        remembered, left_out = len(memory.facts()), memory.for_prompt()[1]
+        first_opening = opening()
+    except MemoryProblem as error:
+        print(f"Memory problem: {printable(str(error))}", file=sys.stderr)
+        return 2
     progress = Progress()
     agent = Agent(
         model=Model(config),
         tools=tools,
-        system_prompt=build_system_prompt(workspace.root),
+        opening=first_opening,
         permissions=permissions,
         approve=ask_approval,
         on_thinking=progress.thinking,
@@ -203,6 +214,9 @@ def start(args: argparse.Namespace) -> int:
     print(printable(one_line(f"Model: {config.model} at {config.base_url}")))
     print(printable(one_line(f"Workspace: {workspace.root}")))
     print(f"Rules: {permissions.source}")
+    print(f"Memory: {remembered} fact(s) in {memory.file}")
+    if left_out:
+        print(f"  Memory is too long, so the last {left_out} fact(s) are not used. Delete some lines.")
 
     session, earlier = open_session(args, folder, workspace.root, config)
     try:
@@ -232,17 +246,47 @@ def start(args: argparse.Namespace) -> int:
                 session = Session.new(folder, workspace.root, config.model, config.base_url)
                 agent.log = session.write
                 agent.reset()
+                refresh_memory(agent, opening)
                 print("Started a new conversation.")
             elif text == "/log":
                 print(printable(describe_log(session.path)) if session.path.exists() else "Nothing yet.")
             elif text == "/rules":
                 print(printable(permissions.describe()))
+            elif text.split()[0] in ("/memory", "/remember", "/forget"):
+                if memory_command(memory, text):
+                    refresh_memory(agent, opening)
             elif text.startswith("/"):
                 print(HELP)
             else:
                 run_turn(agent, text)
     finally:
         session.close()
+
+
+def memory_command(memory: Memory, text: str) -> bool:
+    """Your own memory commands. Returns True if something changed."""
+    command, *rest = text.split(maxsplit=1)
+    fact = rest[0] if rest else ""
+    try:
+        if command == "/memory":
+            print(printable("\n".join(map(str, memory.facts()))) or "Nothing is remembered yet.")
+            print(f"You can edit this in {memory.file}")
+            return False
+        if command == "/remember":
+            print(printable(memory.add(fact)))
+        elif command == "/forget":
+            print(printable(memory.remove(memory.find(fact))))
+        return True
+    except MemoryProblem as error:
+        print(printable(str(error)))
+        return False
+
+
+def refresh_memory(agent: Agent, opening: Callable[[], list[dict]]) -> None:
+    try:
+        agent.update_opening(opening())
+    except MemoryProblem as error:
+        print(f"Memory was not updated: {printable(str(error))}", file=sys.stderr)
 
 
 def run_turn(agent: Agent, text: str) -> bool:

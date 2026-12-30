@@ -36,7 +36,7 @@ def make_agent(folder, *replies, answer="yes", rules=DEFAULT_RULES):
     agent = Agent(
         FakeModel(*replies),
         Workspace(folder).tools(),
-        "system",
+        [{"role": "system", "content": "system"}],
         Permissions(rules),
         lambda tool, arguments, target: agent.asked.append(tool.name) or answer,
     )

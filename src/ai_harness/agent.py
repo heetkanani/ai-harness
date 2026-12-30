@@ -14,6 +14,7 @@ from .sessions import SessionError
 from .tools import Tool, ToolError
 
 MAX_STEPS = 15  # A confused model could otherwise loop forever.
+SKIPPED = "The user said no to this. Do not ask again. Continue with the rest of the request."
 
 
 class Denied(Exception):
@@ -25,7 +26,7 @@ class Agent:
         self,
         model: Model,
         tools: list[Tool],
-        system_prompt: str,
+        opening: list[dict],  # The messages every conversation starts with.
         permissions: Permissions,
         approve: Callable[[Tool, dict, str], str],  # Returns "yes", "always" or "no".
         on_thinking: Callable[[], None] = lambda: None,
@@ -35,7 +36,7 @@ class Agent:
     ):
         self.model = model
         self.tools = {tool.name: tool for tool in tools}
-        self.system_prompt = system_prompt
+        self.opening = opening
         self.permissions = permissions
         self.approve = approve
         self.on_thinking = on_thinking
@@ -49,7 +50,11 @@ class Agent:
 
         `messages` IS the context the model sees. Resuming just means filling it again.
         """
-        self.messages = [{"role": "system", "content": self.system_prompt}, *(earlier or [])]
+        self.messages = [*self.opening, *(earlier or [])]
+
+    def update_opening(self, opening: list[dict]) -> None:
+        self.messages[: len(self.opening)] = opening
+        self.opening = opening
 
     def _add(self, message: dict) -> None:
         self.messages.append(message)
@@ -58,6 +63,12 @@ class Agent:
     def run(self, user_text: str) -> str:
         """Handle one user request from start to finish."""
         start = len(self.messages)
+        self.refused: set[str] = set()  # Side tasks you said no to during this request.
+        self.offered = {
+            name: tool
+            for name, tool in self.tools.items()
+            if not tool.only_if_you_say or any(word in user_text.lower() for word in tool.only_if_you_say)
+        }
         try:
             self.log("turn_start")
             self._add({"role": "user", "content": user_text})
@@ -74,7 +85,7 @@ class Agent:
             raise
 
     def _loop(self) -> str:
-        schemas = [tool.schema() for tool in self.tools.values()]
+        schemas = [tool.schema() for tool in self.offered.values()]
 
         for _ in range(MAX_STEPS):
             self.on_thinking()
@@ -124,9 +135,9 @@ class Agent:
     def _run_tool(self, name: str, raw_arguments: str) -> str:
         """Run one tool. Problems become text for the model, so it can correct itself."""
         try:
-            tool = self.tools.get(name)
+            tool = self.offered.get(name)
             if tool is None:
-                raise ToolError(f"There is no tool '{name}'. Available: {list(self.tools)}.")
+                raise ToolError(f"There is no tool '{name}'. Available: {list(self.offered)}.")
             try:
                 arguments = json.loads(raw_arguments)
             except json.JSONDecodeError as error:
@@ -136,6 +147,8 @@ class Agent:
             tool.check_arguments(arguments)
 
             target = tool.target(arguments)
+            if name in self.refused:
+                return SKIPPED  # Asking again and again could wear you down.
             decision = self.permissions.decide(name, target)
             answer = self.approve(tool, arguments, target) if decision.action == ASK else None
             self.log(  # Before running, so even an action that crashes everything is on record.
@@ -154,7 +167,11 @@ class Agent:
             if answer == "always":
                 self.permissions.allow_for_session(name, target)
             elif decision.action == ASK and answer != "yes":
-                raise Denied
-            return tool.function(**arguments)
+                if tool.stop_if_denied:
+                    raise Denied
+                self.refused.add(name)
+                return SKIPPED
+            # Use the target you approved, not what the model typed: it must be the same thing.
+            return tool.function(**{**arguments, tool.target_argument: target})
         except (ToolError, OSError, ValueError, TypeError, RecursionError) as error:
             return f"Error: {error}"

@@ -118,6 +118,10 @@ def test_ways_to_write_a_path_rule(pattern, path):
     assert decide({"block": [f"read_file: {pattern}"]}, "read_file", path) == BLOCK
 
 
+def test_backslash_in_a_rule_about_facts():
+    assert decide({"block": ["remember: *c:\\backup*"]}, "remember", "Backup is in C:\\Backup") == BLOCK
+
+
 def test_only_star_is_special():
     assert decide({"allow": ["write_file: app/[id]/*"]}, "write_file", "app/i/page.js") == ASK
 

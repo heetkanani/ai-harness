@@ -51,6 +51,9 @@ uv run harness --log ID                               # see every step of one
 In a chat, `/new` starts a fresh conversation, `/log` shows every step so far,
 `/rules` shows your permission rules and `/exit` quits. Ctrl+C stops the current task.
 
+To keep a fact for every later conversation, say "remember that..." or type
+`/remember` and the fact. `/memory` lists the facts and `/forget` deletes one.
+
 ## Safety
 
 - By default it asks before writing a file or running a command. Enter means no.
@@ -61,15 +64,16 @@ In a chat, `/new` starts a fresh conversation, `/log` shows every step so far,
 - **A command you approve can do anything you can do on your computer.** Read it first.
 - Conversations are saved as plain text in `.ai-harness/sessions` in your home
   folder, including the contents of files the agent read. Delete a file to remove one.
+- Remembered facts are plain text in `.ai-harness/memory.md`. Don't save passwords.
 - With a local model, your data stays on your computer. With an API key, your
-  messages and any files the agent reads are sent to that provider.
+  messages, remembered facts and any files the agent reads are sent to that provider.
 
 ## Progress
 
 - [x] Phase 1: [agent loop and basic tools](docs/phase-1-loop-and-tools.md)
 - [x] Phase 2: [permissions](docs/phase-2-permissions.md)
 - [x] Phase 3: [sessions and logs](docs/phase-3-sessions-and-logs.md)
-- [ ] Phase 4: memory
+- [x] Phase 4: [memory](docs/phase-4-memory.md)
 - [ ] Phase 5: context management
 - [ ] Phase 6: skills and hooks
 - [ ] Phase 7: subagents and evals

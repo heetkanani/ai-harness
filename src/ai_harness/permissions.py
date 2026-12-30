@@ -69,7 +69,7 @@ class Rule:
         tool, pattern = tool.strip(), pattern.strip().lower()
         if colon and not pattern:
             raise RulesError(f"The rule '{text}' has nothing after the colon.")
-        if tool == "run_command":
+        if tool not in ("list_files", "read_file", "write_file"):
             pattern = " ".join(pattern.split())
         else:  # Write paths the way the harness does: "secrets/a.txt".
             pattern = pattern.replace("\\", "/").removeprefix("./")
