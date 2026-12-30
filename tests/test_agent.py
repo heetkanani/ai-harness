@@ -6,6 +6,7 @@ import pytest
 
 from ai_harness.agent import MAX_STEPS, Agent
 from ai_harness.model import ModelError, Reply
+from ai_harness.permissions import DEFAULT_RULES, Permissions
 from ai_harness.tools import Workspace
 
 
@@ -31,8 +32,16 @@ class FakeModel:
         return reply
 
 
-def make_agent(folder, *replies, allow=True):
-    return Agent(FakeModel(*replies), Workspace(folder).tools(), "system", lambda *_: allow)
+def make_agent(folder, *replies, answer="yes", rules=DEFAULT_RULES):
+    agent = Agent(
+        FakeModel(*replies),
+        Workspace(folder).tools(),
+        "system",
+        Permissions(rules),
+        lambda tool, arguments, target: agent.asked.append(tool.name) or answer,
+    )
+    agent.asked = []
+    return agent
 
 
 def tool_results(agent):
@@ -58,7 +67,7 @@ def test_approved_write_happens(tmp_path):
 
 def test_denied_write_does_not_happen(tmp_path):
     agent = make_agent(
-        tmp_path, calls("write_file", {"path": "x.txt", "content": "yo"}), says("ok"), allow=False
+        tmp_path, calls("write_file", {"path": "x.txt", "content": "yo"}), says("ok"), answer="no"
     )
     agent.run("go")
     assert not (tmp_path / "x.txt").exists()
@@ -71,6 +80,7 @@ def test_denied_write_does_not_happen(tmp_path):
         ("fly", {}, "no tool"),
         ("read_file", "{broken", "not valid JSON"),
         ("read_file", "[]", "JSON object"),
+        ("read_file", "[" * 100_000, "Error"),
         ("read_file", {}, "Missing: ['path']"),
         ("read_file", {"path": 5}, "Not text: ['path']"),
         ("read_file", {"path": "nope.txt"}, "does not exist"),
@@ -80,6 +90,48 @@ def test_mistakes_are_reported_to_the_model(tmp_path, name, arguments, expected)
     agent = make_agent(tmp_path, calls(name, arguments), says("sorry"))
     assert agent.run("go") == "sorry"
     assert expected in tool_results(agent)[0]
+
+
+def test_arguments_sent_as_an_object_still_work(tmp_path):
+    (tmp_path / "a.txt").write_text("hi")
+    reply = calls("read_file", {})
+    reply.message["tool_calls"][0]["function"]["arguments"] = {"path": "a.txt"}
+    agent = make_agent(tmp_path, reply, says("ok"))
+    agent.run("go")
+    assert tool_results(agent) == ["hi"]
+
+
+def test_reading_does_not_ask(tmp_path):
+    (tmp_path / "a.txt").write_text("hi")
+    agent = make_agent(tmp_path, calls("read_file", {"path": "a.txt"}), says("ok"), answer="no")
+    agent.run("go")
+    assert agent.asked == [] and tool_results(agent) == ["hi"]
+
+
+def test_blocked_action_never_asks_or_runs(tmp_path):
+    (tmp_path / "keep.txt").write_text("important")
+    agent = make_agent(tmp_path, calls("run_command", {"command": "del keep.txt"}), says("ok"))
+    agent.run("go")
+    assert agent.asked == [] and "Blocked" in tool_results(agent)[0]
+    assert (tmp_path / "keep.txt").exists()
+
+
+def test_always_asks_once_for_the_same_file_only(tmp_path):
+    def write(path):
+        return calls("write_file", {"path": path, "content": "x"})
+
+    agent = make_agent(
+        tmp_path, write("a.txt"), write("./b/../a.txt"), write("other.txt"), says("ok"), answer="always"
+    )
+    agent.run("go")
+    assert agent.asked == ["write_file", "write_file"]  # a.txt once, other.txt once
+
+
+def test_hidden_path_is_still_blocked(tmp_path):
+    (tmp_path / "server.key").write_text("private")
+    agent = make_agent(tmp_path, calls("read_file", {"path": "x/../server.key"}), says("ok"))
+    agent.run("go")
+    assert "Blocked" in tool_results(agent)[0]
 
 
 def test_stops_after_max_steps(tmp_path):

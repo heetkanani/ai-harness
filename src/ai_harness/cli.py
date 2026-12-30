@@ -6,12 +6,16 @@ import time
 from pathlib import Path
 
 from .agent import Agent
-from .config import load_config
+from .config import home_folder, load_config
 from .model import Model, ModelError, Reply
+from .permissions import RulesError, load_permissions
 from .prompt import build_system_prompt
 from .tools import Tool, Workspace
 
-HELP = "Commands: /new starts a fresh conversation, /exit quits. Ctrl+C stops the current task."
+HELP = (
+    "Commands: /new starts a fresh conversation, /rules shows permissions, /exit quits. "
+    "Ctrl+C stops the current task."
+)
 
 
 def printable(text: str) -> str:
@@ -19,9 +23,13 @@ def printable(text: str) -> str:
     return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in text)
 
 
-def ask_approval(tool: Tool, arguments: dict) -> bool:
+def ask_approval(tool: Tool, arguments: dict, target: str) -> str:
+    """Show exactly what will happen. `target` is the real path or command, shown last."""
+    thing = "command" if tool.name == "run_command" else "file"
+    shown = {k: v for k, v in arguments.items() if k not in ("path", "command")}
+    shown[thing] = target
     print(f"\n  The model wants to use {tool.name}:")
-    for name, value in arguments.items():
+    for name, value in shown.items():
         lines = printable(value).splitlines()
         if len(lines) <= 1:
             print(f"    {name}: {''.join(lines)}")
@@ -29,11 +37,13 @@ def ask_approval(tool: Tool, arguments: dict) -> bool:
             print(f"    {name}:")
             for line in lines:
                 print(f"      | {line}")
+    print(f"  y = yes, a = always for this exact {thing} until you exit, Enter = no")
     try:
-        return input("  Allow this? [y/N] ").strip().lower() in ("y", "yes")
+        answer = input("  Allow this? [y/a/N] ").strip().lower()
     except EOFError:
         print("(no input, so denied)")
-        return False
+        return "no"
+    return {"y": "yes", "yes": "yes", "a": "always", "always": "always"}.get(answer, "no")
 
 
 class Progress:
@@ -75,12 +85,20 @@ def main() -> int:
         parser.error(f"'{args.workspace}' is not a folder.")
 
     config = load_config()
-    workspace = Workspace(args.workspace)
+    home = home_folder()
+    workspace = Workspace(args.workspace, protected=home)
+    tools = workspace.tools()
+    try:
+        permissions = load_permissions(home / "permissions.json", [tool.name for tool in tools])
+    except RulesError as error:
+        print(f"Problem with your permission rules: {error}", file=sys.stderr)
+        return 2
     progress = Progress()
     agent = Agent(
         model=Model(config),
-        tools=workspace.tools(),
+        tools=tools,
         system_prompt=build_system_prompt(workspace.root),
+        permissions=permissions,
         approve=ask_approval,
         on_thinking=progress.thinking,
         on_reply=progress.reply,
@@ -89,6 +107,7 @@ def main() -> int:
 
     print(f"Model: {config.model} at {config.base_url}")
     print(f"Workspace: {workspace.root}")
+    print(f"Rules: {permissions.source}")
 
     if args.task:
         return 0 if run_turn(agent, args.task) else 1
@@ -107,6 +126,8 @@ def main() -> int:
         if text == "/new":
             agent.reset()
             print("Started a new conversation.")
+        elif text == "/rules":
+            print(printable(permissions.describe()))
         elif text.startswith("/"):
             print(HELP)
         else:

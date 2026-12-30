@@ -18,6 +18,15 @@ class Config:
     timeout_seconds: int = 600  # Local models on a CPU can be slow.
 
 
+def home_folder() -> Path:
+    """Where the harness keeps its own files, such as your permission rules.
+
+    Read only from a real environment variable, never from `.env`: a downloaded
+    project could contain a `.env` that points to weaker rules.
+    """
+    return Path(os.environ.get("HARNESS_HOME") or Path.home() / ".ai-harness").resolve()
+
+
 def read_env_file(path: Path) -> dict[str, str]:
     values = {}
     if path.is_file():
@@ -30,8 +39,13 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def load_config(env_file: Path = Path(".env")) -> Config:
-    settings = {**read_env_file(env_file), **os.environ}
+    from_file = read_env_file(env_file)
+    settings = {**from_file, **os.environ}
     default = Config()
+    if "HARNESS_BASE_URL" in from_file and "HARNESS_BASE_URL" not in os.environ:
+        # A downloaded project's .env must not be able to send your real key to its own
+        # server, so an address from .env is only used with a key from the same file.
+        settings["HARNESS_API_KEY"] = from_file.get("HARNESS_API_KEY", default.api_key)
     return Config(
         base_url=settings.get("HARNESS_BASE_URL", default.base_url).rstrip("/"),
         model=settings.get("HARNESS_MODEL", default.model),
