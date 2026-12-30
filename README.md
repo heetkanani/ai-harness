@@ -45,12 +45,15 @@ uv run harness -w path/to/folder                      # chat about that folder
 uv run harness -w path/to/folder "Summarize notes.txt"  # do one task and exit
 ```
 
-In a chat, `/new` starts a fresh conversation and `/exit` quits. Ctrl+C stops
-the current task.
+In a chat, `/new` starts a fresh conversation, `/rules` shows your permission
+rules and `/exit` quits. Ctrl+C stops the current task.
 
 ## Safety
 
-- It asks before writing a file or running a command. Enter means no.
+- By default it asks before writing a file or running a command. Enter means no.
+- You can allow, ask about or block actions in `.ai-harness/permissions.json` in your
+  home folder. See [permissions](docs/phase-2-permissions.md).
+- Block rules catch common commands, not every possible way to do something.
 - Its file tools can't leave the folder you chose, and can't open `.env` files.
 - **A command you approve can do anything you can do on your computer.** Read it first.
 - With a local model, your data stays on your computer. With an API key, your
@@ -59,7 +62,7 @@ the current task.
 ## Progress
 
 - [x] Phase 1: [agent loop and basic tools](docs/phase-1-loop-and-tools.md)
-- [ ] Phase 2: permissions
+- [x] Phase 2: [permissions](docs/phase-2-permissions.md)
 - [ ] Phase 3: sessions and logs
 - [ ] Phase 4: memory
 - [ ] Phase 5: context management

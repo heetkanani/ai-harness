@@ -27,7 +27,7 @@ class Tool:
     description: str
     parameters: dict[str, str]  # Argument name -> description. All are strings.
     function: Callable[..., str]
-    needs_approval: bool = False
+    target: Callable[[dict], str]  # Arguments -> what permission rules are matched against.
     optional: tuple[str, ...] = ()
 
     def schema(self) -> dict:
@@ -59,6 +59,12 @@ class Tool:
             )
 
 
+def is_secret(name: str) -> bool:
+    if name in (".env.example", ".env.sample", ".env.template"):
+        return False
+    return name in (".env", ".envrc") or name.startswith(".env.")
+
+
 def shorten(text: str) -> str:
     if len(text) <= MAX_OUTPUT_CHARS:
         return text
@@ -68,17 +74,31 @@ def shorten(text: str) -> str:
 class Workspace:
     """File and command tools for one folder."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, protected: Path | None = None):
         self.root = root.resolve()
+        self.protected = protected  # The harness's own folder: off limits to file tools.
 
     def resolve(self, path: str) -> Path:
         """Turn a path from the model into a real one, refusing anything outside the folder."""
+        outside = ToolError(f"'{path}' is outside the workspace, so it is not allowed.")
+        if path.replace("\\", "/").startswith("//"):
+            raise outside  # A network address. Even looking it up would contact that computer.
         full = (self.root / path).resolve()
         if not full.is_relative_to(self.root):
-            raise ToolError(f"'{path}' is outside the workspace, so it is not allowed.")
-        if full.name.lower() == ".env":
-            raise ToolError(".env files hold secrets, so they are not allowed.")
+            raise outside
+        for part in full.relative_to(self.root).parts:
+            # Windows treats "x.py." and ".env::$DATA" as other names for "x.py" and ".env".
+            if ":" in part or part != part.rstrip(". "):
+                raise ToolError("File names can't contain ':' or end with a dot or space.")
+        if is_secret(full.name.lower()):
+            raise ToolError(f"{full.name} may hold secrets, so it is not allowed.")
+        if self.protected and full.is_relative_to(self.protected):
+            raise ToolError("The harness's own settings folder is off limits.")
         return full
+
+    def path_target(self, arguments: dict) -> str:
+        """The real path, so "a/../secret.txt" is checked as "secret.txt"."""
+        return self.resolve(arguments.get("path", ".")).relative_to(self.root).as_posix()
 
     def list_files(self, path: str = ".") -> str:
         folder = self.resolve(path)
@@ -86,11 +106,15 @@ class Workspace:
             raise ToolError(f"'{path}' is not a folder.")
         found = []
         for current, folders, files in os.walk(folder):
-            folders[:] = sorted(f for f in folders if f not in SKIPPED_FOLDERS)
+            here = Path(current)
+            # A folder that is really a link could lead outside the workspace, so skip those.
+            folders[:] = sorted(
+                f for f in folders if f not in SKIPPED_FOLDERS and (here / f).resolve() == here / f
+            )
             for name in sorted(files):
                 if len(found) == MAX_FILES_LISTED:
                     return "\n".join(found) + f"\n[cut: only the first {MAX_FILES_LISTED} files]"
-                found.append((Path(current) / name).relative_to(self.root).as_posix())
+                found.append((here / name).relative_to(self.root).as_posix())
         return "\n".join(found) or "(no files)"
 
     def read_file(self, path: str) -> str:
@@ -104,14 +128,23 @@ class Workspace:
 
     def write_file(self, path: str, content: str) -> str:
         file = self.resolve(path)
+        content = content.replace("\r\n", "\n")
+        if file.is_file() and b"\r\n" in file.read_bytes():
+            content = content.replace("\n", "\r\n")  # Keep the file's Windows line endings.
+        data = content.encode("utf-8")  # Before opening, so bad text can't leave an empty file.
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(content, encoding="utf-8")
+        file.write_bytes(data)
         return f"Wrote {len(content)} characters to {path}."
 
     def run_command(self, command: str) -> str:
         # Don't hand the API key to whatever program the model starts.
         env = {k: v for k, v in os.environ.items() if k != "HARNESS_API_KEY"}
         on_windows = platform.system() == "Windows"
+        if on_windows:
+            if "\n" in command or "\r" in command:
+                raise ToolError("Only the first line would run. Send one command at a time.")
+            # Otherwise a "git.bat" in the workspace would run instead of the real git.
+            env["NoDefaultCurrentDirectoryInExePath"] = "1"
         process = subprocess.Popen(
             command,
             shell=True,
@@ -140,6 +173,7 @@ class Workspace:
                 description="List all files in a workspace folder, including subfolders.",
                 parameters={"path": "Folder to list. Leave out for the whole workspace."},
                 function=self.list_files,
+                target=self.path_target,
                 optional=("path",),
             ),
             Tool(
@@ -147,20 +181,21 @@ class Workspace:
                 description="Read a text file.",
                 parameters={"path": "File to read."},
                 function=self.read_file,
+                target=self.path_target,
             ),
             Tool(
                 name="write_file",
                 description="Create a text file, or replace the whole content of an existing one.",
                 parameters={"path": "File to write.", "content": "The full new content."},
                 function=self.write_file,
-                needs_approval=True,
+                target=self.path_target,
             ),
             Tool(
                 name="run_command",
                 description="Run a shell command in the workspace and get its output.",
                 parameters={"command": "The command to run."},
                 function=self.run_command,
-                needs_approval=True,
+                target=lambda arguments: arguments["command"],
             ),
         ]
 
@@ -168,7 +203,9 @@ class Workspace:
 def stop_process_tree(process: subprocess.Popen, on_windows: bool) -> None:
     """Stop a command and everything it started, not just the shell."""
     if on_windows:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+        # The full path, so a fake taskkill.exe in the current folder can't run instead.
+        taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+        subprocess.run([str(taskkill), "/F", "/T", "/PID", str(process.pid)], capture_output=True)
     else:
         import signal
 

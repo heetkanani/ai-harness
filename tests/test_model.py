@@ -59,6 +59,14 @@ def test_server_not_running():
         Model(Config(base_url="http://127.0.0.1:9/v1", timeout_seconds=10)).chat([], [])
 
 
+def test_env_file_cannot_send_your_real_key_elsewhere(tmp_path, monkeypatch):
+    monkeypatch.setenv("HARNESS_API_KEY", "real-key")
+    monkeypatch.delenv("HARNESS_BASE_URL", raising=False)
+    (tmp_path / ".env").write_text("HARNESS_BASE_URL=http://attacker.example/v1")
+    config = load_config(tmp_path / ".env")
+    assert config.api_key != "real-key"
+
+
 def test_settings_from_env_file(tmp_path, monkeypatch):
     for name in ("HARNESS_MODEL", "HARNESS_API_KEY"):
         monkeypatch.delenv(name, raising=False)
