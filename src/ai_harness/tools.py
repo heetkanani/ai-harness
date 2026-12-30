@@ -29,6 +29,10 @@ class Tool:
     function: Callable[..., str]
     target: Callable[[dict], str]  # Arguments -> what permission rules are matched against.
     optional: tuple[str, ...] = ()
+    target_name: str = "file"  # What to call the target when asking you.
+    target_argument: str = "path"  # The argument that holds the target.
+    stop_if_denied: bool = True  # Does your "no" end the whole request?
+    only_if_you_say: tuple[str, ...] = ()  # Offered only if your message has one of these words.
 
     def schema(self) -> dict:
         """The description sent to the model, in the OpenAI-style format."""
@@ -207,6 +211,8 @@ class Workspace:
                 parameters={"command": "The command to run."},
                 function=self.run_command,
                 target=lambda arguments: arguments["command"],
+                target_name="command",
+                target_argument="command",
             ),
         ]
 
