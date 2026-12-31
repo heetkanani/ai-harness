@@ -5,6 +5,7 @@ nothing here does anything until you put it there.
 
 | Example | What it shows |
 |---|---|
+| [`shop`](shop) | A tiny project with a bug, a failing test and an error log, for the [coding examples](../README.md#coding-examples) |
 | [`skills/review`](skills/review/SKILL.md) | A **skill**: instructions that make the model check code for bugs |
 | [`hooks/no_keys.py`](hooks/no_keys.py) | A **hook** that stops the model from saving something that looks like an API key |
 | [`hooks/check_python.py`](hooks/check_python.py) | A **hook** that tells the model about a syntax error in the Python file it just wrote |

@@ -1,0 +1,10 @@
+2027-01-14 09:00:01 INFO  Shop started on port 8080
+2027-01-14 09:02:17 INFO  GET /cart 200 12ms
+2027-01-14 09:02:31 INFO  POST /checkout 200 48ms
+2027-01-14 09:05:02 WARN  Database answered slowly: 2300ms
+2027-01-14 09:05:09 ERROR POST /checkout 500
+Traceback (most recent call last):
+  File "checkout.py", line 42, in pay
+    address = customer["address"]["street"]
+TypeError: 'NoneType' object is not subscriptable
+2027-01-14 09:05:12 INFO  GET /cart 200 11ms
