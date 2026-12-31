@@ -13,24 +13,38 @@ you can read and understand.
 - **Made for learning.** It uses only Python's standard library, and [each part is explained](#how-it-was-built).
 - **All the usual parts.** It has permissions, memory, skills, hooks, helpers, outside tools (MCP), a sandbox and undo.
 
-This is what it looks like, slightly shortened:
+This is what it looks like when it fixes a bug. It is a real run with the free local model, shortened:
 
 ```text
-> uv run harness -w playground "Create notes.txt with three facts about otters"
+> uv run harness -w playground/shop "Run: python -m unittest. Then fix the bug in cart.py and run the tests again."
+
+  The model wants to use run_command:
+    command: python -m unittest
+  Allow this? [y/a/N] y
+      -> Exit code: 1 .F. ... FAIL: test_discount_is_a_percentage
+  [tool: read_file {"path":"cart.py"}]
+
+  The bug is in the `total` function. The discount parameter is being treated as an
+  absolute amount rather than a percentage. Let me fix it:
 
   The model wants to use write_file:
     content:
-      | 1. Otters are one of the few animals that sleep with their hands clasped together.
-      | 2. Sea otters use rocks as tools to crack open shellfish and other hard-shelled prey.
-      | 3. ...
-    file: notes.txt
-  y = yes, a = always for this exact file until you exit, Enter = no
+      | ...
+      |     return sum(prices) - sum(prices) * discount / 100
+      | ...
+    file: cart.py
   Allow this? [y/a/N] y
 
-Agent: Done! I've created notes.txt with three facts about otters.
+  The model wants to use run_command:
+    command: python -m unittest
+  Allow this? [y/a/N] y
+      -> Exit code: 0 ... Ran 3 tests ...
+
+Agent: Done. The bug was that the discount was being subtracted as an absolute amount
+instead of as a percentage. All tests now pass.
 ```
 
-[Setup](#setup) · [Use it](#use-it) · [Settings](#settings) · [Safety](#safety) · [Architecture](ARCHITECTURE.md) ·
+[Setup](#setup) · [Use it](#use-it) · [Coding examples](#coding-examples) · [Settings](#settings) · [Safety](#safety) · [Architecture](ARCHITECTURE.md) ·
 [Problems?](docs/troubleshooting.md)
 
 ## Setup
@@ -86,14 +100,16 @@ This tells you what works, and how to fix what doesn't. For other problems, see
 
 ## Use it
 
-Run these from the `ai-harness` folder. `playground` is a safe folder to try things in:
+Run these from the `ai-harness` folder. First copy the small practice project to `playground`, a folder that Git
+ignores. So nothing can go wrong:
 
 ```shell
 mkdir playground
-uv run harness -w playground "Create notes.txt with three facts about otters"
+cp -r examples/shop playground
+uv run harness -w playground/shop "What does cart.py do? Explain each function in one sentence."
 ```
 
-On a laptop, an answer takes 20 to 60 seconds. Before it changes a file or runs a command, it asks you:
+On a laptop, each step of the model takes 10 to 70 seconds. Before it changes a file or runs a command, it asks you:
 `y` is yes, `a` is always for this exact file or command until you exit, and Enter is no.
 
 ```shell
@@ -115,6 +131,37 @@ In a chat you can type:
 | `/context`, `/compact` | Shows how full the model's context is, or summarizes now |
 | `/skills`, `/NAME TEXT`, `/hooks` | Your own instructions and checks |
 | `/mcp` | Shows the outside tools you connected |
+
+## Coding examples
+
+The [practice project](examples/shop) is a tiny web shop with a bug, a failing test and an error log. All of
+these worked with the free local model. Put each one between quotes after `uv run harness -w playground/shop`, or type it
+in a chat:
+
+| You want to | Ask this |
+|---|---|
+| Understand code | `What does cart.py do? Explain each function in one sentence.` |
+| Find the cause of a crash | `Read app.log. What went wrong, in which file and line, and what is the likely cause?` |
+| Fix a bug | `Run: python -m unittest. Then fix the bug in cart.py and run the tests again.` |
+| Improve code | `Add type hints to every function in cart.py. Change nothing else.` |
+| Write new code with tests | `Write slug.py with a function slugify(title) that turns 'Hello, World!' into 'hello-world'. Then write test_slug.py with three tests and run: python -m unittest test_slug` |
+
+The last one is hard for a small model. In our run, one of its own tests was wrong. It needed three tries, and in the end it
+changed that test. So always read what it wrote, also when all tests pass.
+
+**Use it on your own project:**
+
+```shell
+uv run harness -w path/to/your/project
+```
+
+- Commit your work first. Then `git diff` shows exactly what the agent changed.
+- Name the file and the command, as in the examples. A small model does better with one clear task at a time.
+- `/undo` takes back files it wrote, but not what a command did.
+- **Don't let it change a file of more than 8,000 characters**, which is about 200 lines. It only reads the first part, but it
+  writes the whole file again, so the rest can get lost. Asking questions about a long file is safe.
+
+## More
 
 To add your own instructions, checks and outside tools, start with the [examples](examples/README.md).
 
