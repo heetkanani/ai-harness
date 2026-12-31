@@ -16,6 +16,7 @@ class Config:
     api_key: str = field(default="ollama", repr=False)  # Ollama ignores the key.
     reasoning_effort: str = "none"  # "none" turns slow "thinking" off. Empty = don't send it.
     timeout_seconds: int = 600  # Local models on a CPU can be slow.
+    context_tokens: int = 16_384  # How much the model can read at once. Same as num_ctx in Modelfile.
 
 
 def home_folder() -> Path:
@@ -51,5 +52,21 @@ def load_config(env_file: Path = Path(".env")) -> Config:
         model=settings.get("HARNESS_MODEL", default.model),
         api_key=settings.get("HARNESS_API_KEY", default.api_key).strip(),
         reasoning_effort=settings.get("HARNESS_REASONING_EFFORT", default.reasoning_effort),
-        timeout_seconds=int(settings.get("HARNESS_TIMEOUT", default.timeout_seconds)),
+        timeout_seconds=whole_number(settings, "HARNESS_TIMEOUT", default.timeout_seconds, 1),
+        context_tokens=whole_number(settings, "HARNESS_CONTEXT_TOKENS", default.context_tokens, 8_000),
     )
+
+
+class ConfigError(Exception):
+    """A setting has a value that can't be used."""
+
+
+def whole_number(settings: dict[str, str], name: str, default: int, smallest: int) -> int:
+    value = settings.get(name, default)
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < smallest:
+        raise ConfigError(f"{name} must be a whole number of at least {smallest}, not '{value}'.")
+    return number

@@ -7,6 +7,9 @@ never runs anything itself. It asks, and the harness decides and runs it.
 import os
 import platform
 import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -33,6 +36,8 @@ class Tool:
     target_argument: str = "path"  # The argument that holds the target.
     stop_if_denied: bool = True  # Does your "no" end the whole request?
     only_if_you_say: tuple[str, ...] = ()  # Offered only if your message has one of these words.
+    safe: bool = False  # Runs without asking you, unless one of your rules says otherwise.
+    keep_result: bool = False  # Still needed after older messages were summarized.
 
     def schema(self) -> dict:
         """The description sent to the model, in the OpenAI-style format."""
@@ -152,34 +157,10 @@ class Workspace:
         return f"Wrote {len(content)} characters to {path}."
 
     def run_command(self, command: str) -> str:
-        # Don't hand the API key to whatever program the model starts.
-        env = {k: v for k, v in os.environ.items() if k != "HARNESS_API_KEY"}
-        on_windows = platform.system() == "Windows"
-        if on_windows:
-            if "\n" in command or "\r" in command:
-                raise ToolError("Only the first line would run. Send one command at a time.")
-            # Otherwise a "git.bat" in the workspace would run instead of the real git.
-            env["NoDefaultCurrentDirectoryInExePath"] = "1"
-        process = subprocess.Popen(
-            command,
-            shell=True,
-            cwd=self.root,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            encoding="utf-8",
-            errors="replace",
-            start_new_session=not on_windows,
-        )
-        try:
-            output, _ = process.communicate(timeout=COMMAND_TIMEOUT_SECONDS)
-        except BaseException as error:  # Timeout or Ctrl+C: stop the command either way.
-            stop_process_tree(process, on_windows)
-            if isinstance(error, subprocess.TimeoutExpired):
-                raise ToolError(f"Stopped: it ran longer than {COMMAND_TIMEOUT_SECONDS} seconds.")
-            raise
-        return f"Exit code: {process.returncode}\n{shorten(output) or '(no output)'}"
+        if platform.system() == "Windows" and ("\n" in command or "\r" in command):
+            raise ToolError("Only the first line would run. Send one command at a time.")
+        exit_code, output = run_process(command, shell=True, cwd=self.root, timeout=COMMAND_TIMEOUT_SECONDS)
+        return f"Exit code: {exit_code}\n{shorten(output) or '(no output)'}"
 
     def tools(self) -> list[Tool]:
         return [
@@ -215,6 +196,76 @@ class Workspace:
                 target_argument="command",
             ),
         ]
+
+
+def run_process(
+    command: str | list[str],
+    *,
+    shell: bool,
+    cwd: Path,
+    timeout: float,
+    stdin_text: str | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[int, str]:
+    """Run a program to its end and return its exit code and everything it printed."""
+    on_windows = platform.system() == "Windows"
+    with input_file(stdin_text) as stdin:
+        process = subprocess.Popen(
+            command,
+            shell=shell,
+            cwd=cwd,
+            env=env or environment(),
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=not on_windows,
+        )
+        try:
+            output = wait_for(process, timeout)
+        except BaseException as error:  # Timeout or Ctrl+C: stop the program either way.
+            stop_process_tree(process, on_windows)
+            if isinstance(error, subprocess.TimeoutExpired):
+                raise ToolError(f"Stopped: it ran longer than {timeout} seconds.")
+            raise
+    return process.returncode, output
+
+
+def environment() -> dict[str, str]:
+    """The environment variables for a program we start."""
+    # Don't hand over the API key.
+    env = {k: v for k, v in os.environ.items() if k != "HARNESS_API_KEY"}
+    env["PYTHONIOENCODING"] = "utf-8"  # On Windows, Python would otherwise fail to print "日本".
+    if platform.system() == "Windows":
+        # Otherwise a "git.bat" in the workspace would run instead of the real git.
+        env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    return env
+
+
+def wait_for(process: subprocess.Popen, timeout: float) -> str:
+    """Everything the program prints. Waits in short steps, or Windows would ignore Ctrl+C."""
+    give_up = time.monotonic() + timeout
+    while True:
+        try:
+            return process.communicate(timeout=max(0.01, min(0.2, give_up - time.monotonic())))[0]
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= give_up:
+                raise
+
+
+@contextmanager
+def input_file(text: str | None):
+    """What a program reads as its input: this text, or nothing at all."""
+    if text is None:
+        yield subprocess.DEVNULL
+        return
+    # A file, not a pipe: on Windows, a program that never reads a full pipe would block us
+    # before the timeout even starts.
+    with tempfile.TemporaryFile() as file:
+        file.write(text.encode("utf-8"))
+        file.seek(0)
+        yield file
 
 
 def stop_process_tree(process: subprocess.Popen, on_windows: bool) -> None:

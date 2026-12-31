@@ -8,9 +8,11 @@ added at the end, as they happen, so a crash can't damage what was saved before.
     message      anything added to the conversation (yours, the model's, tool results)
     model        how much the model read and wrote, and how long it took
     permission   what was decided about a tool request, and why
+    hook         one of your own programs ran
     turn_end     the request finished
     turn_failed  it was stopped or hit an error, so its messages are not resumed
     resumed      you continued it later
+    summarized   older messages were replaced by a summary, to save space
 """
 
 import json
@@ -122,16 +124,27 @@ def conversation(events: list[dict]) -> list[dict]:
     Unfinished ones are left out: a tool request without its result would
     confuse the model, and some providers reject it.
     """
-    messages, turn = [], []
+    messages: list[dict] = []
+    start, turn, added, in_turn = messages, [], 0, False
     for event in events:
-        if event["event"] == "turn_start":
-            turn = []
-        elif event["event"] == "message" and isinstance(event.get("message"), dict):
+        kind = event["event"]
+        if kind == "turn_start":
+            start, turn, added, in_turn = messages, [], 0, True
+        elif kind == "message" and isinstance(event.get("message"), dict):
             turn.append(event["message"])
-        elif event["event"] == "turn_end":
-            if event.get("messages") == len(turn):  # Otherwise a line is missing.
-                messages += turn
-            turn = []
+            added += 1
+        elif kind == "summarized" and isinstance(event.get("messages"), list):
+            replacement = [m for m in event["messages"] if isinstance(m, dict)]
+            if in_turn:  # Only counts if this request finishes.
+                start, turn = replacement, []
+            else:
+                messages = replacement
+        elif kind == "turn_end":
+            if in_turn and event.get("messages") == added:  # Otherwise a line is missing.
+                messages = [*start, *turn]
+            in_turn = False
+        elif kind in ("turn_failed", "resumed"):  # Resumed: a crash left no "turn_failed".
+            in_turn = False
     return messages
 
 
@@ -214,6 +227,13 @@ def describe_event(event: dict) -> str:
         # Never shortened: this is the real file or command, whatever the model called it.
         action = f"{event.get('action')} {event.get('tool')}: {event.get('target')}"
         return f"  Permission: {action} ({event.get('reason')}){answer}"
+    if kind == "hook":
+        about = f" for {event.get('tool')}: {event.get('target')}" if event.get("tool") else ""
+        said = " ".join(str(event.get(key)) for key in ("problem", "output") if event.get(key))
+        return f"  Hook {event.get('moment')} ran {event.get('program')}{about}. {brief(said) or 'OK'}"
+    if kind == "summarized":
+        summary = next((m.get("content") for m in event.get("messages", [])[1:2] if isinstance(m, dict)), "")
+        return f"  Context was {event.get('percent')}% full, so older messages became a summary: {brief(summary, 600)}"
     if kind == "turn_failed":
         return f"  Not finished: {brief(event.get('reason'))}"
     if kind == "message":
