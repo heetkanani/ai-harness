@@ -80,7 +80,9 @@ def test_full_conversation_is_summarized_and_recent_part_kept(tmp_path):
     agent.run("new question")
     asked_for_summary, real = agent.model.sent
     assert asked_for_summary[-1]["content"] == context.SUMMARY_REQUEST
-    assert contents(real) == ["rules", context.ASKED, "SUMMARY", "recent question", "recent answer", "new question"]
+    assert contents(real)[3:] == ["recent question", "recent answer", "new question"]
+    summary = contents(real)[2]
+    assert summary.startswith(f"SUMMARY\n\n{context.YOUR_WORDS}\n- old old") and "recent question" not in summary
 
 
 def test_long_task_is_summarized_in_the_middle(tmp_path):
@@ -176,7 +178,8 @@ def test_summary_survives_closing_the_program(harness, monkeypatch):
     monkeypatch.setenv("HARNESS_CONTEXT_TOKENS", "8000")
     harness(typed=["old " * 1000, "/compact"], replies=[says("fine"), says("SUMMARY")])
     _, sent = harness("-c", "next", replies=[says("ok")])
-    assert contents(sent[0])[1:] == [context.ASKED, "SUMMARY", "next"]
+    asked, summary, new = contents(sent[0])[1:]
+    assert (asked, new) == (context.ASKED, "next") and summary.startswith("SUMMARY") and "old old" in summary
 
 
 def test_context_command_and_nothing_to_compact(harness, capsys):
@@ -246,3 +249,26 @@ def test_fact_saved_in_this_chat_survives_a_summary(harness, monkeypatch):
         replies=[calls("remember", fact="Allergic to nuts."), says("ok"), says("ok"), says("SUMMARY"), says("ok")],
     )
     assert "Allergic to nuts." not in str(sent[0]) and "Allergic to nuts." in str(sent[-1][:3])
+
+
+def test_what_you_said_survives_every_summary():
+    """The real model left out a number, because it did not look important to it."""
+    first = context.add_your_words("Nothing to do.", chat("My locker number is\n4417.", "OK"), 2_000)
+    assert first.endswith("- My locker number is 4417.")
+    later = [*context.summary_messages(first, 2_000), *chat("What is the weather?", "Sunny")]
+    copied = f"All done.\n\n{context.YOUR_WORDS}\n- My locker"  # The model may copy the start of the old list.
+    second = context.add_your_words(copied, later, 2_000)
+    assert second == f"All done.\n\n{context.YOUR_WORDS}\n- My locker number is 4417.\n- What is the weather?"
+
+
+def test_the_current_request_is_not_called_handled():
+    messages = [*chat("his name is Bob", "OK"), context.continue_request("hi\n\nSKILL"), *chat("hi", "")]
+    assert context.add_your_words("S", messages, 2_000, "hi") == f"S\n\n{context.YOUR_WORDS}\n- his name is Bob"
+    assert "\n- hi SKILL" in context.add_your_words("S", messages, 2_000)  # Later it is an earlier message.
+
+
+def test_many_messages_leave_room_for_the_summary():
+    messages = [m for n in range(80) for m in chat(f"task {n} " + "x" * 500, "ok")]
+    text = context.add_your_words("S" * 5_000, messages, 3_000)
+    assert len(text) <= 3_000 and text.startswith("S" * 1_900) and "task 79" in text and "task 10 " not in text
+    assert context.add_your_words("S", [], 2_000) == "S"

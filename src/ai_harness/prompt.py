@@ -4,9 +4,13 @@ import platform
 from datetime import date
 from pathlib import Path
 
+HELPER_RULES = """You are a helper now. Another agent gave you this task, and it only sees your final reply.
+- Do the whole task yourself. You can't ask questions.
+- End with a short report: what you found or did, with exact names and numbers. Say what you could not do."""
 
-def build_system_prompt(workspace: Path, skills: str = "") -> str:
-    shell = "cmd.exe (Windows commands, not Linux ones)" if platform.system() == "Windows" else "sh"
+
+def build_system_prompt(workspace: Path, skills: str = "", shell: str = "") -> str:
+    shell = shell or ("cmd.exe (Windows commands, not Linux ones)" if platform.system() == "Windows" else "sh")
     return f"""You are a helpful assistant that works on files in the user's workspace folder.
 
 Environment:
@@ -32,13 +36,13 @@ Rules:
 """ + (f"\n{skills}\n" if skills else "")
 
 
-def build_opening(workspace: Path, facts: str = "", skills: str = "") -> list[dict]:
+def build_opening(workspace: Path, facts: str = "", skills: str = "", shell: str = "") -> list[dict]:
     """The messages every conversation starts with: the system prompt, then what is remembered.
 
     The facts are written as if you had just said them. At the end of the long system prompt,
     a small model kept overlooking them and searched your files for the answer instead.
     """
-    opening = [{"role": "system", "content": build_system_prompt(workspace, skills)}]
+    opening = [{"role": "system", "content": build_system_prompt(workspace, skills, shell)}]
     if facts:
         opening += [
             {

@@ -31,7 +31,11 @@ def home_folder() -> Path:
 def read_env_file(path: Path) -> dict[str, str]:
     values = {}
     if path.is_file():
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as error:  # PowerShell's ">" doesn't save UTF-8.
+            raise ConfigError(f"{path.absolute()} can't be read. Save it as UTF-8 text. ({error})")
+        for line in text.splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 key, value = line.split("=", 1)

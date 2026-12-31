@@ -83,12 +83,15 @@ doesn't have to read everything again. That saves a lot of time.
 | After a crash, a later summary was ignored when continuing | A crash leaves a request without an end, so that case needs its own rule |
 | Chinese text uses up to one token per character, not one per three | An estimate that is right for English can be far off for other languages |
 | In the middle of a task, the model started again from the beginning after a summary, although the summary was right | Repeating your request was not enough. The harness now says: do only what is still left |
+| You told it a number, and the summary left it out because it had nothing to do with the task | Don't let the model decide what matters to you. The harness now adds your own messages to each summary itself (added with Phase 10) |
 | Asking for six files in one go filled the context before the model had read any of them | Results that don't fit are not fetched. The model is told to ask one at a time |
 
 ## Good to know
 
 - A task that needs many big files at the same time can still fail, because
   they can't all fit. Ask for it in smaller parts.
+- Your own messages stay in a summary word for word, but only the first 300 characters of each, and the
+  oldest go first if there are many. Say "remember that..." for facts that must never get lost.
 - One message from you can use at most 40% of the context. Put longer text in a file.
 - With an online model you pay for every token, so a shorter context is also cheaper.
 

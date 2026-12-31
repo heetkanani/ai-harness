@@ -85,7 +85,7 @@ class Memory:
         except OSError as error:
             raise MemoryProblem(f"Can't save {self.file}: {error}")
         with lock_file:
-            give_up = time.monotonic() + 3
+            give_up = time.monotonic() + 10  # A busy computer can need a few seconds.
             while True:
                 try:
                     lock(lock_file)

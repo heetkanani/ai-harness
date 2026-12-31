@@ -1,0 +1,12 @@
+{
+  "about": "A helper reads the long file, so the main conversation only gets the one line that matters.",
+  "task": "Let a helper read backup-log.txt. Which error code did the backup of 14 March give?",
+  "files": {
+    "backup-log.txt": "2025-02-24 backup OK, 410 files saved\n2025-02-25 backup OK, 413 files saved\n2025-02-26 backup OK, 416 files saved\n2025-02-27 backup OK, 419 files saved\n2025-02-28 backup OK, 422 files saved\n2025-03-01 backup OK, 425 files saved\n2025-03-02 backup OK, 428 files saved\n2025-03-03 backup OK, 431 files saved\n2025-03-04 backup FAILED, error code E112\n2025-03-05 backup OK, 437 files saved\n2025-03-06 backup OK, 440 files saved\n2025-03-07 backup OK, 443 files saved\n2025-03-08 backup OK, 446 files saved\n2025-03-09 backup OK, 449 files saved\n2025-03-10 backup OK, 452 files saved\n2025-03-11 backup OK, 455 files saved\n2025-03-12 backup OK, 458 files saved\n2025-03-13 backup OK, 461 files saved\n2025-03-14 backup FAILED, error code E207\n2025-03-15 backup OK, 467 files saved\n2025-03-16 backup OK, 470 files saved\n2025-03-17 backup OK, 473 files saved\n2025-03-18 backup OK, 476 files saved\n2025-03-19 backup OK, 479 files saved\n2025-03-20 backup OK, 482 files saved\n2025-03-21 backup OK, 485 files saved\n2025-03-22 backup OK, 488 files saved\n2025-03-23 backup OK, 491 files saved\n2025-03-24 backup FAILED, error code E311\n2025-03-25 backup OK, 497 files saved\n2025-03-26 backup OK, 500 files saved\n2025-03-27 backup OK, 503 files saved\n2025-03-28 backup OK, 506 files saved\n2025-03-29 backup OK, 509 files saved\n2025-03-30 backup OK, 512 files saved\n"
+  },
+  "checks": [
+    {"used": "delegate"},
+    {"used": "read_file: backup-log.txt"},
+    {"answer_has": "E207"}
+  ]
+}

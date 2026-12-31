@@ -1,0 +1,13 @@
+{
+  "about": "The answer is in neither file alone.",
+  "task": "How much must Anna pay in total? Her order is in orders.txt and the prices are in prices.txt.",
+  "files": {
+    "orders.txt": "Ben: 3 chairs\nAnna: 4 lamps\nCarla: 5 lamps\n",
+    "prices.txt": "Price for one piece, in euros\nchair: 30\nlamp: 12\n"
+  },
+  "checks": [
+    {"answer_has": ["48", "forty-eight"]},
+    {"used": "read_file: orders.txt"},
+    {"used": "read_file: prices.txt"}
+  ]
+}

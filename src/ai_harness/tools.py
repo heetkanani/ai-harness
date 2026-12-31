@@ -33,11 +33,14 @@ class Tool:
     target: Callable[[dict], str]  # Arguments -> what permission rules are matched against.
     optional: tuple[str, ...] = ()
     target_name: str = "file"  # What to call the target when asking you.
-    target_argument: str = "path"  # The argument that holds the target.
+    target_argument: str | None = "path"  # The argument that holds the target, if it is just one.
     stop_if_denied: bool = True  # Does your "no" end the whole request?
     only_if_you_say: tuple[str, ...] = ()  # Offered only if your message has one of these words.
     safe: bool = False  # Runs without asking you, unless one of your rules says otherwise.
     keep_result: bool = False  # Still needed after older messages were summarized.
+    max_uses: int | None = None  # The most times it can be used for one request.
+    outside_text: bool = False  # The result is text that anyone could have written.
+    raw_schema: dict | None = None  # Used instead of `parameters` for a tool that isn't ours.
 
     def schema(self) -> dict:
         """The description sent to the model, in the OpenAI-style format."""
@@ -46,7 +49,8 @@ class Tool:
             "function": {
                 "name": self.name,
                 "description": self.description,
-                "parameters": {
+                "parameters": self.raw_schema
+                or {
                     "type": "object",
                     "properties": {
                         name: {"type": "string", "description": text}
@@ -58,6 +62,8 @@ class Tool:
         }
 
     def check_arguments(self, arguments: dict) -> None:
+        if self.raw_schema:
+            return  # Whoever made the tool checks them.
         missing = [n for n in self.parameters if n not in self.optional and n not in arguments]
         unknown = [n for n in arguments if n not in self.parameters]
         wrong_type = [n for n, value in arguments.items() if not isinstance(value, str)]
@@ -83,9 +89,19 @@ def shorten(text: str) -> str:
 class Workspace:
     """File and command tools for one folder."""
 
-    def __init__(self, root: Path, protected: Path | None = None):
+    def __init__(
+        self,
+        root: Path,
+        protected: Path | None = None,
+        sandbox=None,  # A Sandbox. Without it, commands run directly on your computer.
+        before_write: Callable[[Path], None] = lambda file: None,
+        after_write: Callable[[Path], None] = lambda file: None,
+    ):
         self.root = root.resolve()
         self.protected = protected  # The harness's own folder: off limits to file tools.
+        self.sandbox = sandbox
+        self.before_write = before_write
+        self.after_write = after_write
 
     def resolve(self, path: str) -> Path:
         """Turn a path from the model into a real one, refusing anything outside the folder."""
@@ -115,6 +131,12 @@ class Workspace:
     def path_target(self, arguments: dict) -> str:
         """The real path, so "a/../secret.txt" is checked as "secret.txt"."""
         return self.resolve(arguments.get("path", ".")).relative_to(self.root).as_posix()
+
+    def write_target(self, arguments: dict) -> str:
+        target = self.path_target(arguments)
+        if ".git" in target.lower().split("/"):
+            raise ToolError("Git runs programs that are in .git, so write_file can't change that folder.")
+        return target
 
     def list_files(self, path: str = ".") -> str:
         folder = self.resolve(path)
@@ -148,18 +170,25 @@ class Workspace:
 
     def write_file(self, path: str, content: str) -> str:
         file = self.resolve(path)
+        if file.is_dir():
+            raise ToolError(f"'{path}' is a folder. Choose a file name.")
         content = content.replace("\r\n", "\n")
         if file.is_file() and b"\r\n" in file.read_bytes():
             content = content.replace("\n", "\r\n")  # Keep the file's Windows line endings.
         data = content.encode("utf-8")  # Before opening, so bad text can't leave an empty file.
+        self.before_write(file)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
+        self.after_write(file)
         return f"Wrote {len(content)} characters to {path}."
 
     def run_command(self, command: str) -> str:
-        if platform.system() == "Windows" and ("\n" in command or "\r" in command):
+        if self.sandbox:
+            exit_code, output = self.sandbox.run(command, self.root, COMMAND_TIMEOUT_SECONDS)
+        elif platform.system() == "Windows" and ("\n" in command or "\r" in command):
             raise ToolError("Only the first line would run. Send one command at a time.")
-        exit_code, output = run_process(command, shell=True, cwd=self.root, timeout=COMMAND_TIMEOUT_SECONDS)
+        else:
+            exit_code, output = run_process(command, shell=True, cwd=self.root, timeout=COMMAND_TIMEOUT_SECONDS)
         return f"Exit code: {exit_code}\n{shorten(output) or '(no output)'}"
 
     def tools(self) -> list[Tool]:
@@ -178,13 +207,14 @@ class Workspace:
                 parameters={"path": "File to read."},
                 function=self.read_file,
                 target=self.path_target,
+                outside_text=True,
             ),
             Tool(
                 name="write_file",
                 description="Create a text file, or replace the whole content of an existing one.",
                 parameters={"path": "File to write.", "content": "The full new content."},
                 function=self.write_file,
-                target=self.path_target,
+                target=self.write_target,
             ),
             Tool(
                 name="run_command",
@@ -194,6 +224,7 @@ class Workspace:
                 target=lambda arguments: arguments["command"],
                 target_name="command",
                 target_argument="command",
+                outside_text=True,
             ),
         ]
 

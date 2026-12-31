@@ -28,7 +28,7 @@ MAX_LIST_CHARS = 4_000  # The list is sent with every single request.
 
 # You start a skill by typing /name, so it can't have the name of a chat command.
 CHAT_COMMANDS = set(
-    "new log rules exit memory remember forget context compact skills hooks help".split()
+    "new log rules exit undo memory remember forget context compact skills hooks mcp help".split()
 )
 
 

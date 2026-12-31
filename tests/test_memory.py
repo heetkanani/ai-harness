@@ -137,7 +137,7 @@ def test_damaged_file_is_reported_and_kept(harness, capsys):
     file.parent.mkdir()
     file.write_bytes(b"\xff\xfe\x00bad")
     code, sent = harness("hi")
-    assert code == 2 and sent == [] and "Memory problem" in capsys.readouterr().err
+    assert code == 2 and sent == [] and "Problem with your memory" in capsys.readouterr().err
     assert file.read_bytes() == b"\xff\xfe\x00bad"
 
 

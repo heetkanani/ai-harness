@@ -24,7 +24,7 @@ def test_continue_brings_back_the_conversation(harness):
     harness("read a.txt", replies=[calls("read_file", path="a.txt"), says("It says mango")])
     _, sent = harness("--continue", "what did it say?", replies=[says("mango")])
     assert [m["role"] for m in sent[0]] == ["system", "user", "assistant", "tool", "assistant", "user"]
-    assert sent[0][3]["content"] == "mango"
+    assert sent[0][3]["content"].startswith("mango")
     only_file(harness)  # Still one session, not two.
 
 

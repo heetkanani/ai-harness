@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .permissions import Rule, RulesError, parse_json
+from .permissions import Rule, RulesError, is_known, parse_json
 from .tools import ToolError, environment, run_process
 
 HOOK_TIMEOUT_SECONDS = 30
@@ -113,6 +113,9 @@ class Hooks:
             elif outcome.output:
                 self.show(outcome.output)
 
+    def all_rules(self) -> list[Rule]:
+        return [hook.when for hooks in self.hooks.values() for hook in hooks if hook.when]
+
     def count(self) -> int:
         return sum(map(len, self.hooks.values()))
 
@@ -183,7 +186,7 @@ def cut(text: str) -> str:
     return text[:MAX_HOOK_OUTPUT_CHARS] + note
 
 
-def find_program(name: str, workspace: Path) -> str:
+def find_program(name: str, workspace: Path, batch_files: bool = False) -> str:
     """The full path of a program, never one that a project slipped in."""
     if name == PYTHON:
         return sys.executable
@@ -201,7 +204,8 @@ def find_program(name: str, workspace: Path) -> str:
             # One full path at a time. Given only a name, which() may try the current folder first.
             found = shutil.which(os.path.join(folder, name + ending))
             if found:
-                refuse_batch_file(found)
+                if not batch_files:
+                    refuse_batch_file(found)
                 refuse_untrusted_folder(Path(found), [workspace, Path.cwd()])
                 return found
     raise HooksError(f"The program '{name}' was not found.")
@@ -213,13 +217,17 @@ def refuse_untrusted_folder(program: Path, folders: list[Path]) -> None:
     if any(place.is_relative_to(folder.resolve()) for place in places for folder in folders):
         raise HooksError(
             f"{program} is inside the workspace or the current folder, so it may not be the program "
-            "you meant. If it is, write its full path in hooks.json."
+            "you meant. If it is, write its full path instead."
         )
 
 
-def refuse_batch_file(program: str) -> None:
+def is_batch_file(program: str) -> bool:
     # Windows ignores dots and spaces at the end of a name.
-    if os.name == "nt" and program.lower().rstrip(". ").endswith(BATCH_FILES):
+    return os.name == "nt" and program.lower().rstrip(". ").endswith(BATCH_FILES)
+
+
+def refuse_batch_file(program: str) -> None:
+    if is_batch_file(program):
         raise HooksError(
             f"{program} is a batch file. Windows runs those through cmd.exe, where a strange file name "
             "could start another command. Use an .exe or a Python script."
@@ -267,7 +275,7 @@ def parse_hook(moment: str, entry: object, tool_names: list[str]) -> Hook:
     if not isinstance(entry["when"], str):
         raise HooksError("'when' must be a text rule, such as \"write_file: *.py\".")
     rule = Rule.parse(entry["when"])
-    if rule.tool not in tool_names:
+    if not is_known(rule.tool, tool_names):
         raise HooksError(f"No such tool in '{rule.text}'. Tools: {', '.join(tool_names)}.")
     return Hook(run, rule)
 

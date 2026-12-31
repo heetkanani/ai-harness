@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "notes": {
+      "command": "{python}",
+      "args": ["FULL-PATH-TO/ai-harness/examples/mcp/notes_server.py", "FULL-PATH-TO/notes.txt"]
+    }
+  }
+}
