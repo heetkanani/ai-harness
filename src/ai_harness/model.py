@@ -17,6 +17,10 @@ from .config import Config
 class ModelError(Exception):
     """The model could not be reached or refused the request."""
 
+    def __init__(self, message: str, refused: bool = False):
+        super().__init__(message)
+        self.refused = refused  # True if it answered, but didn't accept the request (HTTP 400 or 413).
+
 
 @dataclass
 class Reply:
@@ -86,7 +90,9 @@ class Model:
                     f"\nIs the model name '{self.config.model}' right? For the default local "
                     "model, run: ollama create ai-harness -f Modelfile"
                 )
-            raise ModelError(f"The model server returned HTTP {error.code}: {detail}{hint}")
+            raise ModelError(
+                f"The model server returned HTTP {error.code}: {detail}{hint}", refused=error.code in (400, 413)
+            )
         except TimeoutError:
             raise ModelError(f"No reply after {self.config.timeout_seconds} seconds.")
         except urllib.error.URLError as error:

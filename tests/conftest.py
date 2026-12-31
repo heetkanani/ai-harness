@@ -13,7 +13,7 @@ def says(text):
     return Reply({"role": "assistant", "content": text}, input_tokens=5, output_tokens=2)
 
 
-def calls(name, **arguments):
+def calls(name, /, **arguments):
     call = {"id": "c1", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
     return Reply({"role": "assistant", "content": "", "tool_calls": [call]})
 

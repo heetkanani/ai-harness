@@ -54,6 +54,13 @@ In a chat, `/new` starts a fresh conversation, `/log` shows every step so far,
 To keep a fact for every later conversation, say "remember that..." or type
 `/remember` and the fact. `/memory` lists the facts and `/forget` deletes one.
 
+A model can only read a limited amount at once, so long conversations are summarized
+automatically. `/context` shows how full it is and `/compact` summarizes now. For your
+own provider, set `HARNESS_CONTEXT_TOKENS` in `.env` to what your model can read.
+
+You can teach it how you like things done with skills, and run your own checks with hooks.
+There are examples in [`examples/`](examples). See [skills and hooks](docs/phase-6-skills-and-hooks.md).
+
 ## Safety
 
 - By default it asks before writing a file or running a command. Enter means no.
@@ -62,6 +69,7 @@ To keep a fact for every later conversation, say "remember that..." or type
 - Block rules catch common commands, not every possible way to do something.
 - Its file tools can't leave the folder you chose, and can't open `.env` files.
 - **A command you approve can do anything you can do on your computer.** Read it first.
+- Hooks are programs that run with all your rights. Only add hooks you have read.
 - Conversations are saved as plain text in `.ai-harness/sessions` in your home
   folder, including the contents of files the agent read. Delete a file to remove one.
 - Remembered facts are plain text in `.ai-harness/memory.md`. Don't save passwords.
@@ -74,8 +82,8 @@ To keep a fact for every later conversation, say "remember that..." or type
 - [x] Phase 2: [permissions](docs/phase-2-permissions.md)
 - [x] Phase 3: [sessions and logs](docs/phase-3-sessions-and-logs.md)
 - [x] Phase 4: [memory](docs/phase-4-memory.md)
-- [ ] Phase 5: context management
-- [ ] Phase 6: skills and hooks
+- [x] Phase 5: [context management](docs/phase-5-context.md)
+- [x] Phase 6: [skills and hooks](docs/phase-6-skills-and-hooks.md)
 - [ ] Phase 7: subagents and evals
 - [ ] Phase 8: sharing
 

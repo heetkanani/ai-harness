@@ -1,0 +1,8 @@
+{
+  "before_tool": [
+    {"when": "write_file", "run": ["{python}", "FULL-PATH-TO/ai-harness/examples/hooks/no_keys.py"]}
+  ],
+  "after_tool": [
+    {"when": "write_file: *.py", "run": ["{python}", "FULL-PATH-TO/ai-harness/examples/hooks/check_python.py"]}
+  ]
+}

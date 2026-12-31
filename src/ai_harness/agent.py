@@ -6,14 +6,18 @@
 
 import json
 import time
+from dataclasses import replace
 from typing import Callable
 
-from .model import Model, Reply
-from .permissions import ASK, BLOCK, Permissions
+from . import context
+from .hooks import Hooks
+from .model import Model, ModelError, Reply
+from .permissions import ALLOW, ASK, BLOCK, Decision, Permissions
 from .sessions import SessionError
-from .tools import Tool, ToolError
+from .tools import MAX_OUTPUT_CHARS, Tool, ToolError
 
 MAX_STEPS = 15  # A confused model could otherwise loop forever.
+NO_ROOM = "Not run, because there is no space left for the result. Ask for it again, one tool at a time."
 SKIPPED = "The user said no to this. Do not ask again. Continue with the rest of the request."
 
 
@@ -29,19 +33,29 @@ class Agent:
         opening: list[dict],  # The messages every conversation starts with.
         permissions: Permissions,
         approve: Callable[[Tool, dict, str], str],  # Returns "yes", "always" or "no".
+        hooks: Hooks | None = None,
         on_thinking: Callable[[], None] = lambda: None,
         on_reply: Callable[[Reply], None] = lambda reply: None,
         on_tool: Callable[[str, str, str], None] = lambda name, arguments, result: None,
+        on_full: Callable[[int], None] = lambda percent: None,
+        on_summary: Callable[[int], None] = lambda percent: None,
         log: Callable[..., None] = lambda event, **details: None,
+        context_tokens: int = 16_384,
+        renew_opening: Callable[[], list[dict]] | None = None,  # Rebuilds it with the newest facts.
     ):
         self.model = model
         self.tools = {tool.name: tool for tool in tools}
         self.opening = opening
         self.permissions = permissions
         self.approve = approve
+        self.hooks = hooks or Hooks()
         self.on_thinking = on_thinking
         self.on_reply = on_reply
         self.on_tool = on_tool
+        self.on_full = on_full
+        self.on_summary = on_summary
+        self.renew_opening = renew_opening or (lambda: self.opening)
+        self.meter = context.Meter(context_tokens)
         self.log = log  # Saves each step. If saving fails, the turn stops: no unlogged actions.
         self.reset()
 
@@ -51,71 +65,163 @@ class Agent:
         `messages` IS the context the model sees. Resuming just means filling it again.
         """
         self.messages = [*self.opening, *(earlier or [])]
+        self.meter.forget()
 
     def update_opening(self, opening: list[dict]) -> None:
         self.messages[: len(self.opening)] = opening
         self.opening = opening
+        self.meter.forget()
 
-    def _add(self, message: dict) -> None:
-        self.messages.append(message)
-        self.log("message", message=message)
-
-    def run(self, user_text: str) -> str:
-        """Handle one user request from start to finish."""
-        start = len(self.messages)
-        self.refused: set[str] = set()  # Side tasks you said no to during this request.
-        self.offered = {
+    def _tools_for(self, user_text: str) -> dict[str, Tool]:
+        return {
             name: tool
             for name, tool in self.tools.items()
             if not tool.only_if_you_say or any(word in user_text.lower() for word in tool.only_if_you_say)
         }
+
+    def schemas(self) -> list[dict]:
+        """The tools offered for an ordinary request."""
+        return [tool.schema() for tool in self._tools_for("").values()]
+
+    def _add(self, message: dict) -> None:
+        self.messages.append(message)
+        self.added += 1
+        self.log("message", message=message)
+
+    def run(self, user_text: str, typed: str | None = None) -> str:
+        """Handle one user request from start to finish.
+
+        `typed` is what you typed yourself, if the request also has text from somewhere else.
+        """
+        self.refused: set[str] = set()  # Side tasks you said no to during this request.
+        self.keep = ""  # The skill being followed. A summary must not lose its instructions.
+        self.offered = self._tools_for(user_text if typed is None else typed)
+        schemas = [tool.schema() for tool in self.offered.values()]
+        request = {"role": "user", "content": user_text}
+        size, fixed = context.estimate(request), self._fixed_size(schemas)
+        if size > 0.4 * self.meter.limit or fixed + size > 0.65 * self.meter.limit:
+            what = "Your message" if typed is None else "This skill with your text"
+            raise ModelError(f"{what} is too long for this model. Put long text in a file instead.")
+        self._make_room(schemas, [request])
+
+        before = self.opening, list(self.messages), replace(self.meter)
+        self.added = 0
         try:
             self.log("turn_start")
-            self._add({"role": "user", "content": user_text})
-            answer = self._loop()
-            self.log("turn_end", messages=len(self.messages) - start)
+            self._add(request)
+            answer = self._loop(schemas, user_text)
+            self.log("turn_end", messages=self.added)
             return answer
         except BaseException as error:
             # Error or Ctrl+C: drop the half-finished turn so the next one still works.
-            del self.messages[start:]
+            self.opening, self.messages, self.meter = before
             try:
                 self.log("turn_failed", reason=str(error) or type(error).__name__)
             except SessionError:
                 pass  # The original error matters more.
             raise
 
-    def _loop(self) -> str:
-        schemas = [tool.schema() for tool in self.offered.values()]
+    def _ask_model(self, messages: list[dict], schemas: list[dict]) -> Reply:
+        self.on_thinking()
+        started = time.monotonic()
+        reply = self.model.chat(messages, schemas)
+        self.on_reply(reply)
+        self.log(
+            "model",
+            input_tokens=reply.input_tokens,
+            output_tokens=reply.output_tokens,
+            seconds=round(time.monotonic() - started, 1),
+        )
+        return reply
 
-        for _ in range(MAX_STEPS):
-            self.on_thinking()
-            started = time.monotonic()
-            reply = self.model.chat(self.messages, schemas)
-            self.on_reply(reply)
-            self.log(
-                "model",
-                input_tokens=reply.input_tokens,
-                output_tokens=reply.output_tokens,
-                seconds=round(time.monotonic() - started, 1),
-            )
+    def _make_room(self, schemas: list[dict], coming: list[dict], request: str | None = None) -> None:
+        used = self.meter.used([*self.messages, *coming], schemas)
+        if used > context.SUMMARIZE_AT * self.meter.limit:
+            self.summarize(schemas, request, coming)
+
+    def _fixed_size(self, schemas: list[dict]) -> int:
+        """What is always sent, and can't be summarized."""
+        return sum(map(context.estimate, self.opening)) + context.estimate(schemas)
+
+    def summarize(self, schemas: list[dict], request: str | None = None, coming: list[dict] = []) -> bool:
+        """Replace older messages with a summary. `request` is what the model is working on right now.
+
+        Returns False if there is too little to be worth summarizing.
+        """
+        limit, rest = self.meter.limit, self.messages[len(self.opening) :]
+        if sum(map(context.estimate, rest)) < 0.05 * limit:
+            return False
+        recent: list[dict] = []
+        if request is None:
+            needed = self._fixed_size(schemas) + sum(map(context.estimate, coming))
+            room = (context.SUMMARIZE_AT - context.MAX_SUMMARY) * limit - needed
+            recent = context.recent_requests(rest, int(min(context.KEEP_RECENT * limit, room)))
+            if len(recent) == len(rest):
+                return False  # Everything would stay, so a summary would only make it longer.
+        percent = self.meter.percent(self.meter.used([*self.messages, *coming], schemas))
+        self.on_full(percent)
+
+        max_chars = int(context.MAX_SUMMARY * limit * context.CHARS_PER_TOKEN)
+        new = context.summary_messages(self._write_summary(schemas, rest, max_chars), max_chars)
+        new += recent
+        if request is not None:
+            keep = self.keep if context.estimate(self.keep) < 0.3 * limit else ""
+            new.append(context.continue_request(f"{request}\n\n{keep}" if keep else request))
+        self.log("summarized", messages=new, percent=percent)
+        # A fact saved during this conversation may only have been in the messages that are now gone.
+        self.opening = self.renew_opening()
+        self.messages = [*self.opening, *new]
+        self.meter.forget()
+        self.on_summary(self.meter.percent(self.meter.used(self.messages, schemas)))
+        return True
+
+    def _write_summary(self, schemas: list[dict], rest: list[dict], max_chars: int) -> str:
+        # The question goes at the end of the conversation the model has already read, with the
+        # same tools. A local model then only has to read the new part, which saves minutes.
+        fixed = self._fixed_size(schemas)
+        if self.meter.used(self.messages, schemas) > 0.85 * self.meter.limit:
+            rest = context.shorten_old_results(rest, int(0.75 * self.meter.limit) - fixed)
+            if fixed + sum(map(context.estimate, rest)) > 0.85 * self.meter.limit:
+                return context.plain_summary(rest, max_chars)
+        ask = {"role": "user", "content": context.SUMMARY_REQUEST}
+        try:
+            reply = self._ask_model([*self.opening, *rest, ask], schemas)
+        except ModelError as error:
+            if error.refused:  # Most likely too long after all.
+                return context.plain_summary(rest, max_chars)
+            raise  # The server is down. Keep the conversation as it is.
+        text = reply.message["content"].strip()
+        return text if text and not reply.message.get("tool_calls") else context.plain_summary(rest, max_chars)
+
+    def _loop(self, schemas: list[dict], request: str) -> str:
+        for step in range(MAX_STEPS):
+            if step:  # Before the first step, run() already made room.
+                self._make_room(schemas, [], request)
+            reply = self._ask_model(self.messages, schemas)
             tool_calls = reply.message.get("tool_calls")
             if not tool_calls and not reply.message["content"]:
                 reply.message["content"] = "(the model returned an empty answer)"
             self._add(reply.message)
+            self.meter.record(reply.input_tokens, reply.output_tokens, len(self.messages))
 
             if not tool_calls:
                 answer = reply.message["content"]
                 return answer + ("\n[cut off: reply length limit]" if reply.cut_off else "")
 
             denied = False
-            for call in tool_calls:
+            for number, call in enumerate(tool_calls):
                 function = call.get("function") or {}
                 name = str(function.get("name"))
                 arguments = function.get("arguments") or "{}"
                 if not isinstance(arguments, str):  # Some servers send an object, not text.
                     arguments = json.dumps(arguments)
                 try:
-                    result = "Not run." if denied else self._run_tool(name, arguments)
+                    if denied:
+                        result = "Not run."
+                    elif number and not self._has_room_for_result(schemas):
+                        result = NO_ROOM
+                    else:
+                        result = self._run_tool(name, arguments)
                 except Denied:
                     denied = True
                     result = "The user denied this action."
@@ -132,6 +238,11 @@ class Agent:
         self._add({"role": "assistant", "content": answer})
         return answer
 
+    def _has_room_for_result(self, schemas: list[dict]) -> bool:
+        """Results that don't fit would be cut before the model ever reads them."""
+        largest = MAX_OUTPUT_CHARS // context.CHARS_PER_TOKEN
+        return self.meter.used(self.messages, schemas) + largest < 0.85 * self.meter.limit
+
     def _run_tool(self, name: str, raw_arguments: str) -> str:
         """Run one tool. Problems become text for the model, so it can correct itself."""
         try:
@@ -147,9 +258,16 @@ class Agent:
             tool.check_arguments(arguments)
 
             target = tool.target(arguments)
+            # From here on only the real target counts. What is checked and approved is what runs.
+            arguments = {**arguments, tool.target_argument: target}
             if name in self.refused:
                 return SKIPPED  # Asking again and again could wear you down.
-            decision = self.permissions.decide(name, target)
+            decision = self.permissions.decide(name, target, otherwise=ALLOW if tool.safe else ASK)
+            stopped = None
+            if decision.action != BLOCK:
+                stopped = self.hooks.before_tool(name, target, arguments)
+                if stopped is not None:
+                    decision = Decision(BLOCK, "your hook")
             answer = self.approve(tool, arguments, target) if decision.action == ASK else None
             self.log(  # Before running, so even an action that crashes everything is on record.
                 "permission",
@@ -159,6 +277,12 @@ class Agent:
                 reason=decision.reason,
                 answer=answer,
             )
+            if stopped is not None:
+                return (
+                    f"Blocked by the user's hook: {stopped}\n"
+                    "If this says how to do it right, do that. Otherwise tell the user. "
+                    "Do not look for a way around it."
+                )
             if decision.action == BLOCK:
                 return (
                     f"Blocked by the user's rule '{decision.reason}'. "
@@ -171,7 +295,10 @@ class Agent:
                     raise Denied
                 self.refused.add(name)
                 return SKIPPED
-            # Use the target you approved, not what the model typed: it must be the same thing.
-            return tool.function(**{**arguments, tool.target_argument: target})
+            result = tool.function(**arguments)
+            if tool.keep_result:
+                self.keep = result
+            added = self.hooks.after_tool(name, target, arguments, result)
+            return f"{result}\n\n{added}" if added else result
         except (ToolError, OSError, ValueError, TypeError, RecursionError) as error:
             return f"Error: {error}"

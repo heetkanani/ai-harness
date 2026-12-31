@@ -6,7 +6,7 @@ Rules are checked in this order, and the first match wins:
     2. "always for this session" answers you already gave -> runs
     3. ask     -> asks you
     4. allow   -> runs
-    5. nothing matched -> asks you
+    5. nothing matched -> asks you (except use_skill, which only reads your own instructions)
 
 A rule is a tool name, or a tool name and a pattern where * means "anything":
 
@@ -136,7 +136,7 @@ class Permissions:
         self.source = source
         self.session: set[tuple[str, str]] = set()
 
-    def decide(self, tool: str, target: str) -> Decision:
+    def decide(self, tool: str, target: str, otherwise: str = ASK) -> Decision:
         """`target` is what the tool acts on: a file path or a command."""
         for rule in self.rules[BLOCK]:
             if rule.matches_anywhere(tool, target):
@@ -149,7 +149,7 @@ class Permissions:
         for rule in self.rules[ALLOW]:
             if rule.matches_exactly(tool, target):
                 return Decision(ALLOW, rule.text)
-        return Decision(ASK, "no rule matched")
+        return Decision(otherwise, "no rule matched")
 
     def allow_for_session(self, tool: str, target: str) -> None:
         """Remember "always" for this exact file or command, until the program closes."""
@@ -163,8 +163,21 @@ class Permissions:
         if self.session:
             lines.append("  always for this session:")
             lines += [f"    {tool}: {target}" for tool, target in sorted(self.session)]
-        lines.append("  anything else: ask")
+        lines.append("  anything else: ask (except use_skill, which only reads your own skills)")
         return "\n".join(lines)
+
+
+def parse_json(text: str) -> object:
+    """Like json.loads, but if you wrote "block" twice, the first one is not silently dropped."""
+
+    def check(pairs: list[tuple[str, object]]) -> dict:
+        names = [name for name, _ in pairs]
+        repeated = [name for name in names if names.count(name) > 1]
+        if repeated:
+            raise ValueError(f'"{repeated[0]}" is in there twice.')
+        return dict(pairs)
+
+    return json.loads(text, object_pairs_hook=check)
 
 
 def load_permissions(file: Path, tool_names: list[str]) -> Permissions:
@@ -173,11 +186,11 @@ def load_permissions(file: Path, tool_names: list[str]) -> Permissions:
         if not file.exists():
             file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             file.write_text(json.dumps(DEFAULT_RULES, indent=2) + "\n", encoding="utf-8")
-        rules = json.loads(file.read_text(encoding="utf-8-sig"))
-    except json.JSONDecodeError as error:
-        raise RulesError(f"{file} is not valid JSON: {error}")
+        rules = parse_json(file.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError) as error:
         raise RulesError(f"Can't read {file}: {error}")
+    except (ValueError, RecursionError) as error:
+        raise RulesError(f"{file} is not valid JSON: {error}")
 
     if not isinstance(rules, dict):
         raise RulesError(f"{file} must contain an object with allow, ask and block lists.")

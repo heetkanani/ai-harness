@@ -39,6 +39,7 @@ def make_agent(folder, *replies, answer="yes", rules=DEFAULT_RULES):
         [{"role": "system", "content": "system"}],
         Permissions(rules),
         lambda tool, arguments, target: agent.asked.append(tool.name) or answer,
+        context_tokens=1_000_000,  # Summarizing has its own tests.
     )
     agent.asked = []
     return agent
