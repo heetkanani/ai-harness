@@ -9,6 +9,8 @@ writes a summary, and the summary takes the place of the older messages.
 import json
 from dataclasses import dataclass
 
+from .text import one_clean_line
+
 SUMMARIZE_AT = 0.75  # How full the context may get. The rest is room for replies and results.
 KEEP_RECENT = 0.15  # How much of the newest conversation is kept word for word.
 MAX_SUMMARY = 0.12  # The most of the context a summary may use.
@@ -25,6 +27,11 @@ Do not use any tools. Use at most 250 words. Include:
 If I said no to something, say so."""
 
 ASKED = "Summarize our conversation so far."
+# The model decides what is in its summary, and a small one can leave out a fact you told it.
+# So the harness adds your own messages itself.
+YOUR_WORDS = "Your earlier messages, word for word. They are already handled:"
+YOUR_MESSAGE_CHARS = 300  # How much of each one is kept.
+CONTINUE_WITH = "Continue with my request:\n\n"
 # Without this, a small model reads the request as new and starts all over again.
 CONTINUE = "You already did a part of it. Do not start again. Do only the next step that your summary says is still left."
 
@@ -105,7 +112,37 @@ def summary_messages(summary: str, max_chars: int) -> list[dict]:
 
 def continue_request(request: str) -> dict:
     """What the model reads after a summary in the middle of a request."""
-    return {"role": "user", "content": f"Continue with my request:\n\n{request}\n\n{CONTINUE}"}
+    return {"role": "user", "content": f"{CONTINUE_WITH}{request}\n\n{CONTINUE}"}
+
+
+def add_your_words(summary: str, messages: list[dict], max_chars: int, request: str | None = None) -> str:
+    """The summary, followed by what you typed in the messages that go away.
+
+    `request` is what the model is working on right now. It is repeated somewhere else.
+    """
+    said: list[str] = []
+    for message, before in zip(messages, [{}, *messages]):
+        text = str(message.get("content") or "")
+        if message.get("role") == "assistant" and before.get("content") == ASKED:  # An earlier summary.
+            said += [line[2:] for line in text.partition(f"\n{YOUR_WORDS}\n")[2].splitlines() if line.startswith("- ")]
+        elif message.get("role") == "user" and text != ASKED:
+            text = text.removeprefix(CONTINUE_WITH).removesuffix(f"\n\n{CONTINUE}")
+            if text != request and not text.startswith(f"{request}\n\n"):  # A skill can follow it.
+                said.append(one_clean_line(text)[:YOUR_MESSAGE_CHARS])
+    kept: list[str] = []
+    room = max_chars // 3
+    for text in reversed([*dict.fromkeys(said)]):  # If not everything fits, the newest matter most.
+        room -= len(text) + 3
+        if room < 0:
+            break
+        kept.insert(0, f"- {text}")
+    if not kept:
+        return summary
+    words = "\n".join(["", "", YOUR_WORDS, *kept])
+    summary = summary.partition(f"\n{YOUR_WORDS}\n")[0].rstrip()  # The model may have copied the old list.
+    if len(summary) + len(words) > max_chars:
+        summary = summary[: max(0, max_chars - len(words) - 3)] + "..."
+    return summary + words
 
 
 def plain_summary(messages: list[dict], max_chars: int) -> str:

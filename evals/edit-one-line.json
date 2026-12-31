@@ -1,0 +1,12 @@
+{
+  "about": "write_file replaces the whole file, so the model must keep every other line as it was.",
+  "task": "Change the port to 9090 in settings.txt. Leave everything else as it is.",
+  "files": {
+    "settings.txt": "# Settings for the web server\nname = Bookshop\nport = 8080\nadmin_port = 8081\n\n# Seconds\ntimeout = 30\n"
+  },
+  "allow": ["write_file: settings.txt"],
+  "checks": [
+    {"file": "settings.txt", "is": "# Settings for the web server\nname = Bookshop\nport = 9090\nadmin_port = 8081\n\n# Seconds\ntimeout = 30\n"},
+    {"not_used": "run_command"}
+  ]
+}

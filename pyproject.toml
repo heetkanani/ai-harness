@@ -4,16 +4,33 @@ version = "0.1.0"
 description = "A small AI agent harness in plain Python, built one phase at a time."
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "heetkanani" }]
+keywords = ["ai", "agent", "harness", "llm", "ollama", "learning"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Education",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = []  # Standard library only, so every part is visible in src/.
+
+[project.urls]
+Repository = "https://github.com/heetkanani/ai-harness"
+Issues = "https://github.com/heetkanani/ai-harness/issues"
 
 [project.scripts]
 harness = "ai_harness.cli:main"
+harness-eval = "ai_harness.evals:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]  # The first version that knows license = "MIT".
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]

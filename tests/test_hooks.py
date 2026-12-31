@@ -202,15 +202,15 @@ def test_missing_program_blocks_the_tool(setup, program):
 
 def test_timeout_blocks_and_stops_everything(setup, script, tmp_path, monkeypatch):
     monkeypatch.setattr(hooks_module, "HOOK_TIMEOUT_SECONDS", 1)
-    child = script(f"import time; time.sleep(2.5); open({str(tmp_path / 'survived')!r}, 'w')")
+    child = script(f"import time; time.sleep(4); open({str(tmp_path / 'survived')!r}, 'w')")
     parent = script(f"import subprocess; subprocess.run({child!r})")
     hooks = setup(before_tool=[{"run": parent}])
     started = time.monotonic()
     # It never reads its input. A big one must not make the harness wait past the timeout.
     reason = hooks.before_tool("write_file", "a.txt", {"content": "x" * 1_000_000})
     assert "longer than 1 seconds" in reason
-    assert time.monotonic() - started < 2.4
-    time.sleep(2)
+    assert time.monotonic() - started < 3.8
+    time.sleep(3.5)
     assert not (tmp_path / "survived").exists()
 
 

@@ -1,0 +1,43 @@
+# Runs the tests on GitHub for every change. They use a fake model, so they need no key and cost nothing.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false # One failure should not hide the others.
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.15"] # The oldest we support, and the newest.
+    steps:
+      # The long numbers are exact versions, so nobody can change what runs here behind our back.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The sandbox uses bubblewrap (bwrap). Newer Ubuntu versions don't let programs like it make their
+      # own small world ("user namespace"). Turning that off is fine here, because GitHub throws this
+      # computer away after the job. The last line fails if bwrap still doesn't work.
+      - name: Set up bubblewrap for the sandbox tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-all --ro-bind / / true
+
+      - run: uv sync --locked
+      - run: uv run pytest

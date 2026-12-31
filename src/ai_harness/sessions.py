@@ -9,6 +9,7 @@ added at the end, as they happen, so a crash can't damage what was saved before.
     model        how much the model read and wrote, and how long it took
     permission   what was decided about a tool request, and why
     hook         one of your own programs ran
+    helper       a step of a helper, which has its own conversation
     turn_end     the request finished
     turn_failed  it was stopped or hit an error, so its messages are not resumed
     resumed      you continued it later
@@ -164,7 +165,7 @@ def summarize(file: Path) -> Summary:
     first = next((event for event in events if event["event"] == "session"), None)
     if first is None:
         raise SessionError(f"{file} is not a session file.")
-    messages = [message_of(event) for event in events]
+    messages = [message_of(event) for event in events if not event.get("note")]  # A note is no request.
     return Summary(
         id=file.stem,
         path=file,
@@ -231,6 +232,10 @@ def describe_event(event: dict) -> str:
         about = f" for {event.get('tool')}: {event.get('target')}" if event.get("tool") else ""
         said = " ".join(str(event.get(key)) for key in ("problem", "output") if event.get(key))
         return f"  Hook {event.get('moment')} ran {event.get('program')}{about}. {brief(said) or 'OK'}"
+    if kind == "helper" and isinstance(event.get("inner"), dict):
+        inner = event["inner"]
+        text = describe_event(inner) if isinstance(inner.get("event"), str) and inner["event"] != "helper" else ""
+        return f"    Helper | {text.replace('You: ', 'Task: ', 1).strip()}" if text else ""
     if kind == "summarized":
         summary = next((m.get("content") for m in event.get("messages", [])[1:2] if isinstance(m, dict)), "")
         return f"  Context was {event.get('percent')}% full, so older messages became a summary: {brief(summary, 600)}"

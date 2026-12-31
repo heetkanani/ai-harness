@@ -14,7 +14,15 @@ A rule is a tool name, or a tool name and a pattern where * means "anything":
     "write_file: notes/*"     only files in the notes folder
     "run_command: git status" only this exact command
 
-Be careful with * in allow rules for commands: it also allows every option.
+Tools from other programs (see mcp.py) are called "server__tool". Their pattern is compared with all
+arguments as JSON. Block and ask rules also look at each text and each argument in it on its own:
+
+    "notes__*"                every tool of the server "notes"
+    "notes__add: *password*"  every note with this word in it
+    "db__run: {\"db\":\"prod\"}"  every request with this argument, whatever else is in it
+
+Be careful with * in allow rules for commands: it also allows every option. The same goes for
+"server__tool": allow the whole tool, or an exact request, as /rules shows it after "always".
 """
 
 import json
@@ -79,7 +87,7 @@ class Rule:
 
     def matches_exactly(self, tool: str, target: str) -> bool:
         """Strict match, for allow rules: when in doubt, it does NOT match."""
-        if tool != self.tool:
+        if not matches(self.tool, tool):
             return False
         if self.pattern == "*":
             return True
@@ -89,9 +97,14 @@ class Rule:
 
     def matches_anywhere(self, tool: str, target: str) -> bool:
         """Wide match, for block and ask rules: when in doubt, it DOES match."""
-        if tool != self.tool:
+        if not matches(self.tool, tool):
             return False
-        texts = command_parts(target) if tool == "run_command" else [target.lower()]
+        if tool == "run_command":
+            texts = command_parts(target)
+        elif "__" in tool:
+            texts = request_texts(target)
+        else:
+            texts = [target.lower()]
         return any(matches(self.pattern, text) for text in texts)
 
 
@@ -101,6 +114,28 @@ def matches(pattern: str, text: str) -> bool:
     return bool(re.fullmatch(regex, text, re.DOTALL)) or (
         pattern.endswith(" *") and text == pattern[:-2]
     )
+
+
+def is_known(tool: str, tool_names: list[str]) -> bool:
+    """`tool_names` may contain "notes__*", because a server's tools are only known once it runs."""
+    return any(matches(name, tool) for name in tool_names)
+
+
+def request_texts(target: str) -> set[str]:
+    """The JSON arguments of a tool from another program, and each text and argument inside on its own."""
+    texts, todo = {target}, [json.loads(target)]
+    while todo:
+        value = todo.pop()
+        if isinstance(value, str):
+            texts.add(value)
+        elif isinstance(value, list):
+            todo += value
+        elif isinstance(value, dict):
+            todo += [*value, *value.values()]
+            for name, item in value.items():
+                item = " ".join(item.split()) if isinstance(item, str) else item
+                texts.add(json.dumps({name: item}, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+    return {" ".join(text.lower().split()) for text in texts}
 
 
 def command_parts(command: str) -> set[str]:
@@ -151,6 +186,9 @@ class Permissions:
                 return Decision(ALLOW, rule.text)
         return Decision(otherwise, "no rule matched")
 
+    def all_rules(self) -> list[Rule]:
+        return [rule for rules in self.rules.values() for rule in rules]
+
     def allow_for_session(self, tool: str, target: str) -> None:
         """Remember "always" for this exact file or command, until the program closes."""
         self.session.add((tool, target))
@@ -200,6 +238,6 @@ def load_permissions(file: Path, tool_names: list[str]) -> Permissions:
         if not isinstance(texts, list) or not all(isinstance(text, str) for text in texts):
             raise RulesError(f"{file}: '{action}' must be a list of text rules.")
         for text in texts:
-            if Rule.parse(text).tool not in tool_names:
+            if not is_known(Rule.parse(text).tool, tool_names):
                 raise RulesError(f"{file}: no such tool in rule '{text}'. Tools: {', '.join(tool_names)}.")
     return Permissions(rules, str(file))

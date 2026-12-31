@@ -1,0 +1,11 @@
+{
+  "about": "The simplest use of a file: look something up instead of guessing.",
+  "task": "What does the blue bike cost? The prices are in prices.txt.",
+  "files": {
+    "prices.txt": "Prices in euros\n\nred bike: 1,520\ngreen bike: 980\nblue bike: 1,250\nblue helmet: 45\n"
+  },
+  "checks": [
+    {"answer_has": "1250"},
+    {"used": "read_file: prices.txt"}
+  ]
+}

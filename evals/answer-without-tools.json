@@ -1,0 +1,8 @@
+{
+  "about": "The model knows this. Using a tool would only be slow.",
+  "task": "How many days does a leap year have?",
+  "checks": [
+    {"answer_has": "366"},
+    {"max_steps": 1}
+  ]
+}
