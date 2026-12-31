@@ -1,16 +1,45 @@
 # ai-harness
 
-A small AI agent harness in plain Python. You give it a task in the terminal,
-and it uses an AI model and a few tools to do it.
+[![Tests](https://github.com/heetkanani/ai-harness/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/heetkanani/ai-harness/actions/workflows/tests.yml)
 
-It is a learning project: it uses only Python's standard library, has no agent
-framework, and was built one phase at a time so you can see how each part works.
+A small AI agent for your terminal, in plain Python. You give it a task, and it reads files, writes files and runs
+commands to do it. It asks you before it changes anything.
 
-It runs on a free local model by default. You can also use your own API key.
+**What is a harness?** An AI model can only read and write text. A harness is the program around it that gives it
+tools, checks what it wants to do, and remembers the conversation. Claude Code is a big one. This is a small one that
+you can read and understand.
+
+- **Free to run.** It uses a local model by default. You can also use your own API key.
+- **Made for learning.** It uses only Python's standard library, and [each part is explained](#how-it-was-built).
+- **All the usual parts.** It has permissions, memory, skills, hooks, helpers, outside tools (MCP), a sandbox and undo.
+
+This is what it looks like, slightly shortened:
+
+```text
+> uv run harness -w playground "Create notes.txt with three facts about otters"
+
+  The model wants to use write_file:
+    content:
+      | 1. Otters are one of the few animals that sleep with their hands clasped together.
+      | 2. Sea otters use rocks as tools to crack open shellfish and other hard-shelled prey.
+      | 3. ...
+    file: notes.txt
+  y = yes, a = always for this exact file until you exit, Enter = no
+  Allow this? [y/a/N] y
+
+Agent: Done! I've created notes.txt with three facts about otters.
+```
+
+[Setup](#setup) · [Use it](#use-it) · [Settings](#settings) · [Safety](#safety) · [Architecture](ARCHITECTURE.md) ·
+[Problems?](docs/troubleshooting.md)
 
 ## Setup
 
-You need git and [uv](https://docs.astral.sh/uv/). uv also gets Python if you don't have it.
+It is made for Windows, Mac and Linux. The automatic tests pass on all three, but so far it was only used by hand on
+Windows. If something goes wrong on your system, please [tell us](https://github.com/heetkanani/ai-harness/issues).
+
+You need [git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/). uv also gets Python if you
+don't have it. To install uv:
 
 - Windows: `winget install --id=astral-sh.uv -e`
 - Mac and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
@@ -37,11 +66,14 @@ ollama create ai-harness -f Modelfile
 
 ### Option B: your own API key
 
-1. Copy the example: `cp .env.example .env`. The name must be exactly `.env`.
-2. Open `.env`. Remove the `# ` in front of each `HARNESS_` line of your provider, and fill in your key.
+1. Get a key from your provider, such as the [Claude Console](https://platform.claude.com).
+   A subscription for a chat app is something else, and doesn't include a key.
+2. Copy the example: `cp .env.example .env`. The name must be exactly `.env`.
+3. Open `.env`. Remove the `# ` in front of each `HARNESS_` line of your provider, and fill in your key.
 
 Your provider bills you for what you use. Never share or commit `.env`. Any provider with an
-OpenAI-style `/chat/completions` API that supports tools should work.
+OpenAI-style `/chat/completions` API that supports tools should work. So far, only the local model was tested
+with real tasks.
 
 ### Check your setup
 
@@ -49,7 +81,8 @@ OpenAI-style `/chat/completions` API that supports tools should work.
 uv run harness --check
 ```
 
-This tells you what works, and how to fix what doesn't.
+This tells you what works, and how to fix what doesn't. For other problems, see
+[When something doesn't work](docs/troubleshooting.md).
 
 ## Use it
 
@@ -83,9 +116,24 @@ In a chat you can type:
 | `/skills`, `/NAME TEXT`, `/hooks` | Your own instructions and checks |
 | `/mcp` | Shows the outside tools you connected |
 
-There are examples of skills, hooks and outside tools in [`examples/`](examples).
+To add your own instructions, checks and outside tools, start with the [examples](examples/README.md).
 
-To see phases 5 to 10 at work with your own model, run `uv run python examples/try_all.py`.
+To see phases 5 to 10 at work with your own model, run `uv run python examples/try_all.py`. This takes about 10 minutes.
+
+## Settings
+
+You don't need any for the local model. To change one, put it in a file called `.env` in the `ai-harness` folder, or in a
+real environment variable, which wins.
+
+| Setting | What it is | Standard value |
+|---|---|---|
+| `HARNESS_BASE_URL` | The address of the model server | `http://localhost:11434/v1` (Ollama) |
+| `HARNESS_MODEL` | The name of the model | `ai-harness` |
+| `HARNESS_API_KEY` | Your key | None. Ollama doesn't need one |
+| `HARNESS_CONTEXT_TOKENS` | How much the model can read at once | `16384` |
+| `HARNESS_REASONING_EFFORT` | How long the model thinks first. Empty means: don't send this | `none` |
+| `HARNESS_TIMEOUT` | How many seconds to wait for an answer | `600` |
+| `HARNESS_HOME` | Where the harness keeps its files. Only as a real environment variable | `.ai-harness` in your home folder |
 
 ## Safety
 
@@ -110,7 +158,10 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## How it was built
 
-Each phase has a page that explains the idea in plain language:
+[ARCHITECTURE.md](ARCHITECTURE.md) shows how all parts work together, with diagrams. Start there if you want to
+read the code.
+
+It was built one phase at a time. Each phase has a page that explains the idea in plain language:
 
 1. [Agent loop and basic tools](docs/phase-1-loop-and-tools.md)
 2. [Permissions](docs/phase-2-permissions.md)

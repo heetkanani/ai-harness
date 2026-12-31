@@ -17,6 +17,8 @@ uv run pytest
 The tests use a fake model, so they are free. They take about a minute. GitHub also runs them on
 Windows, Mac and Linux for every pull request.
 
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how the parts work together, and where to change what.
+
 ## Test with a real model
 
 Tests with a fake model can't show if a real one still understands its instructions. If you
