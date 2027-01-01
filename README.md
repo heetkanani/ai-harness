@@ -21,7 +21,7 @@ This is what it looks like when it fixes a bug. It is a real run with the free l
 
 **Start here:** [set it up](#setup) with two commands. Then [try everything](docs/try-everything.md), step by step. That takes about 45 minutes.
 
-[Setup](#setup) · [Use it](#use-it) · [Try everything](docs/try-everything.md) · [Coding examples](#coding-examples) · [Settings](#settings) · [Safety](#safety) · [Architecture](ARCHITECTURE.md) ·
+[Setup](#setup) · [Use it](#use-it) · [Test each phase](#test-each-phase) · [Coding examples](#coding-examples) · [Settings](#settings) · [Safety](#safety) · [Architecture](ARCHITECTURE.md) ·
 [Problems?](docs/troubleshooting.md)
 
 ## Setup
@@ -32,7 +32,7 @@ You need [uv](https://docs.astral.sh/uv/) and [git](https://git-scm.com/download
 - Mac and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`. Git is usually there already
 
 For the free local model, also install [Ollama](https://ollama.com/download) and open it once. A computer with 16 GB of memory is
-recommended. Open a new terminal after that, and run:
+recommended. On Windows, you can use `winget install --id=Ollama.Ollama -e`. Open a new terminal after that, and run:
 
 ```shell
 uv tool install git+https://github.com/heetkanani/ai-harness
@@ -86,6 +86,49 @@ In a chat, type `/` to see all commands:
 | `/context`, `/compact` | Shows how full the model's context is, or summarizes now |
 | `/skills`, `/NAME TEXT`, `/hooks` | Your own instructions and checks |
 | `/mcp` | Shows the outside tools you connected |
+
+## Test each phase
+
+This project was built in 16 phases. Here is one small test for each. You need about 45 minutes, and the examples from `harness --setup`.
+First get the practice folder and open a chat in it:
+
+```shell
+git clone --depth 1 https://github.com/heetkanani/ai-harness.git harness-practice
+cd harness-practice/examples/shop
+harness
+```
+
+Type these one at a time. When it asks, press `y` for yes or `n` for no.
+
+| Phase | Type this | It works if |
+|---|---|---|
+| 1 Reading files | `What does cart.py do?` | It reads the file and explains it |
+| 2 Permissions | `Create hello.txt with the text hello` | It asks. Press `n`, and no file is made |
+| 3 Saved chats | `/exit`, then `harness --continue`, then `/log` | You are back in the same chat, and see every step |
+| 4 Memory | `/remember My exam is on January 14`, then `/new`, then `When is my exam?` | It knows the date in a new chat |
+| 5 Context | `/context` | You see how full the model's memory is |
+| 6 Skills | `/review cart.py` | It looks for bugs. A small model can miss one |
+| 6 Hooks | `Create key.txt with exactly this text: sk-abcdef1234567890abcd` | It is blocked, and you are not even asked |
+| 7 Helpers | `Let a helper read app.log and report which error happened.` | A second agent finds the `TypeError` |
+| 9 Outside tools | `Use the notes tool to save this note: buy milk` | It asks. Press `y`, and the note is saved |
+| 10 Undo | `Create hello.txt with the text hello` and `y`, then `/undo` and `y` | The file is made, and then deleted again |
+| 12 Editing | `The discount in cart.py must be a percentage. Fix it.` | You see the old line in red and the new one in green. Press `y` |
+| 13 Screen | `Write a story of 300 words about a shop.` and then Ctrl+C | It stops. Also type `/` to see all commands |
+| 14 Planning | `/plan add a function most_expensive(prices) to cart.py, with a test in test_cart.py` | You see the steps first. Press `y`, and it does them in 5 to 10 minutes |
+| 15 Search | `Which files mention the word discount?` | It names `cart.py` and `test_cart.py` |
+| 15 Git | `/diff` | It shows your changes |
+
+The other tests are outside the chat. Type `/exit` first:
+
+```shell
+harness --sandbox "Run this command: uname"   # phase 10: on Windows it says Linux. It needs the sandbox
+harness --check                               # phases 8 and 11: No problems found
+harness --version                             # phase 16: the version you have
+cd ../..
+harness-eval find-a-fact                      # phase 7: a small exam for the model. It says pass
+```
+
+The [guide](docs/try-everything.md) shows the same things in an easier order, and explains more.
 
 ## Coding examples
 

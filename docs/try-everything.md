@@ -45,6 +45,8 @@ You are in a chat now. This folder has a tiny web shop with a bug.
 | `What does cart.py do?` | It reads the file and explains it | The [agent loop](phase-1-loop-and-tools.md) |
 | `Create hello.txt with the text hello` | It asks you. Press `n`. No file is made | [Permissions](phase-2-permissions.md) |
 | `/rules` | What is allowed, asked and blocked | |
+| `/` | A list of all commands. Delete the `/` again | [The screen](phase-13-better-screen.md) |
+| `Write a story of 300 words about a shop.` | Press Ctrl+C while it writes, and it stops | |
 
 ## 4. Let it fix the bug
 
@@ -105,6 +107,15 @@ harness --check      # does everything still work?
 harness --version
 harness --sessions   # all your conversations
 ```
+
+You can also give the model a small exam. An [eval](phase-7-subagents-and-evals.md) is a task where the harness checks the result itself:
+
+```shell
+cd ../..
+harness-eval find-a-fact
+```
+
+After about a minute it says `pass`.
 
 Delete the folder `harness-practice` if you don't need it any more. To remove the harness itself, see the
 [README](../README.md#update-or-remove-it).
