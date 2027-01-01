@@ -171,12 +171,12 @@ def test_forget_deletes_what_you_approved_even_if_the_file_changes(harness, monk
     memory = home_memory(harness)
     memory.add("exam A old")
 
-    def change_file_then_say_yes(tool, arguments, target):
+    def change_file_then_say_yes(screen, tool, arguments, target):
         assert target == "exam A old"
         memory.file.write_text("- exam B important\n")
         return "yes"
 
-    monkeypatch.setattr("ai_harness.cli.ask_approval", change_file_then_say_yes)
+    monkeypatch.setattr("ai_harness.screen.Screen.approve", change_file_then_say_yes)
     harness("forget it", replies=[calls("forget", fact="exam"), says("ok")])
     assert texts(memory) == ["exam B important"]
 

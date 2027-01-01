@@ -1,7 +1,7 @@
 # Examples
 
 Small examples to copy and change. The harness only reads your own files from `.ai-harness` in your home folder, so
-nothing here does anything until you put it there.
+nothing here does anything until you put it there. `harness --setup` can do that for you. The steps below are for doing it by hand.
 
 | Example | What it shows |
 |---|---|
@@ -10,7 +10,7 @@ nothing here does anything until you put it there.
 | [`hooks/no_keys.py`](hooks/no_keys.py) | A **hook** that stops the model from saving something that looks like an API key |
 | [`hooks/check_python.py`](hooks/check_python.py) | A **hook** that tells the model about a syntax error in the Python file it just wrote |
 | [`mcp/notes_server.py`](mcp/notes_server.py) | An **MCP server**: a small program that gives the model two new tools for notes |
-| [`try_all.py`](try_all.py) | Shows phases 5 to 10 with your real model, in a temporary folder. It changes none of your files |
+| [`try_all.py`](try_all.py) | Shows phases 5 to 15 with your real model, in a temporary folder. It changes none of your files |
 
 ## Try the skill
 
@@ -44,6 +44,6 @@ More about them: [skills and hooks](../docs/phase-6-skills-and-hooks.md), and [M
 ## See everything at once
 
 ```shell
-uv run python examples/try_all.py        # about 10 minutes on a laptop
-uv run python examples/try_all.py 6 9    # only phases 6 and 9
+uv run python examples/try_all.py        # about 25 minutes on a laptop
+uv run python examples/try_all.py 6 9    # only phases 6 and 9 (there is nothing for 11, 13 and 16)
 ```

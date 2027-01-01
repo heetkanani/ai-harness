@@ -34,13 +34,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .permissions import Rule, RulesError, is_known, parse_json
+from .permissions import FILE_TOOLS, Rule, RulesError, is_known, parse_json
 from .tools import ToolError, environment, run_process
 
 HOOK_TIMEOUT_SECONDS = 30
 MAX_HOOK_OUTPUT_CHARS = 2_000
 BEFORE_TOOL, AFTER_TOOL, AFTER_REPLY = MOMENTS = ("before_tool", "after_tool", "after_reply")
-FILE_TOOLS = ("list_files", "read_file", "write_file")
 BATCH_FILES = (".bat", ".cmd")
 PYTHON = "{python}"
 SHELLS = ("cmd", "powershell", "pwsh")  # These read their arguments as code.
@@ -91,6 +90,16 @@ class Hooks:
                 if outcome.problem:
                     return outcome.output or f"The hook '{hook}' blocked this without a reason."
         return None
+
+    def may_show(self, tool: str, folder: str, file: str) -> bool:
+        """May this tool, which your hooks already allowed for this folder, show a file inside it?
+
+        Not if a hook wants to check that file. Starting your program for every file would take too long.
+        """
+        return not any(
+            hook.is_for("read_file", file) or (hook.is_for(tool, file) and not hook.is_for(tool, folder))
+            for hook in self.hooks[BEFORE_TOOL]
+        )
 
     def after_tool(self, tool: str, target: str, arguments: dict, result: str) -> str:
         """Text to add to the tool's result, or "" if there is nothing to add."""

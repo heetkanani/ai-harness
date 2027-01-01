@@ -679,11 +679,11 @@ def test_a_rule_that_fits_no_tool_is_reported(start):
 
 
 def test_an_argument_name_can_not_change_the_question(capsys, monkeypatch):
-    from ai_harness.cli import ask_approval
+    from ai_harness.screen import Screen
     from ai_harness.tools import Tool
 
     monkeypatch.setattr("builtins.input", lambda prompt: "")
     tool = Tool("s__echo", "", {}, None, mcp.exact_request, target_argument=None, raw_schema={"type": "object"})
-    ask_approval(tool, {"text": "DELETE", "\x1b[1A\x1b[2K\n    text": "milk"}, "{}")
+    Screen().approve(tool, {"text": "DELETE", "\x1b[1A\x1b[2K\n    text": "milk"}, "{}")
     shown = capsys.readouterr().out
     assert "\x1b" not in shown and "\n    text: milk" not in shown and "DELETE" in shown

@@ -31,7 +31,7 @@ uv run harness --check
 ```text
 OK   Ollama is running
 FIX  The model ai-harness does not exist yet.
-     Run this in the ai-harness folder: ollama create ai-harness -f Modelfile
+     Run: harness --setup
 ```
 
 **Automatic tests.** The file `.github/workflows/tests.yml` tells GitHub to run all tests after each change, on

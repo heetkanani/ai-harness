@@ -1,4 +1,4 @@
-"""Tries phases 5 to 10 with your real model, and says what works. Run it from the ai-harness folder:
+"""Tries phases 5 to 15 with your real model, and says what works. Run it from the ai-harness folder:
 
     uv run python examples/try_all.py          everything
     uv run python examples/try_all.py 6 9      only phases 6 and 9
@@ -126,7 +126,7 @@ def phase_9(p: Practice) -> None:
 def phase_10(p: Practice) -> None:
     before = (p.work / "color.txt").read_text()
     shown = p.chat("Change color.txt so that it only says green.", "/undo")
-    good = "[tool: write_file" in shown and "Put back" in shown and (p.work / "color.txt").read_text() == before
+    good = ("[tool: edit_file" in shown or "[tool: write_file" in shown) and "Put back" in shown and (p.work / "color.txt").read_text() == before
     p.result("/undo takes back a file change", good)
     print("\nChecking the sandbox. The first time this can take a while...")
     try:
@@ -141,8 +141,36 @@ def phase_10(p: Practice) -> None:
     p.result("a command in the sandbox can use the workspace, but not a file outside it", good)
 
 
+def phase_12(p: Practice) -> None:
+    lines = [f"shop_{number:03}: port = {8000 + number}, timeout = 30" for number in range(1, 301)]
+    file = p.work / "shops.txt"
+    file.write_text("\n".join(lines), encoding="utf-8")
+    p.chat("In shops.txt, change the timeout of shop_250 to 60. Leave everything else as it is.")
+    lines[249] = "shop_250: port = 8250, timeout = 60"
+    good = file.read_text(encoding="utf-8").strip() == "\n".join(lines)
+    p.result("it changes one line of a long file, and nothing else", good)
+
+
+def phase_14(p: Practice) -> None:
+    shown = p.chat("/plan Make two files: one.txt with the text 1, and two.txt with the text 2")
+    before, _, after = shown.partition("Do this plan now?")
+    p.result("/plan shows a plan before anything is changed", "[ ] 1." in before and "[tool: write_file" not in before)
+    made = all((p.work / name).exists() for name in ("one.txt", "two.txt"))
+    p.result("after a yes, it does the steps and ticks them off", made and "[x] 1." in after)
+
+
+def phase_15(p: Practice) -> None:
+    (p.work / "notes").mkdir(exist_ok=True)
+    (p.work / "notes" / "trip.txt").write_text("We meet at the lighthouse.\n")
+    (p.work / ".env").write_text("PLACE=lighthouse-secret\n")
+    shown = p.chat("Which files mention the word lighthouse?")
+    p.result("it finds a word with the search", "[tool: search_text" in shown and "trip.txt" in shown.rpartition("Agent: ")[2])
+    p.result("the search doesn't show what is in .env", "lighthouse-secret" not in shown)
+
+
 # The setup check comes first, because the others can't work without a model.
 PHASES = {8: phase_8, 5: phase_5, 6: phase_6, 7: phase_7, 9: phase_9, 10: phase_10}
+PHASES |= {12: phase_12, 14: phase_14, 15: phase_15}
 
 
 def main() -> int:
@@ -151,9 +179,9 @@ def main() -> int:
     wanted = [int(text) for text in sys.argv[1:] if text.isdigit()] or list(PHASES)
     unknown = [number for number in wanted if number not in PHASES]
     if unknown or not all(text.isdigit() for text in sys.argv[1:]):
-        print("Choose from phases 5 to 10, for example: uv run python examples/try_all.py 6 9")
+        print(f"Choose from these phases: {', '.join(map(str, sorted(PHASES)))}. For example: try_all.py 6 9")
         return 2
-    print("This takes about 10 minutes on a laptop. Ctrl+C stops it.")
+    print("On a laptop, each phase takes 1 to 6 minutes. Ctrl+C stops it.")
     started, stopped = time.monotonic(), False
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as top:
         practice = Practice(Path(top).resolve())

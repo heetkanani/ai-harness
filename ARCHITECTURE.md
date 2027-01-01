@@ -20,6 +20,7 @@ tricked, so nothing that matters depends on the model behaving well.
 ```mermaid
 flowchart TD
     You(["You"]) <--> CLI["cli.py<br/>the terminal chat"]
+    CLI --- SCREEN["screen.py and fancy.py<br/>what you see"]
     CLI -->|"at the start"| BUILD["build.py<br/>puts all parts together"]
     EVALS["evals.py<br/>measures the agent"] --> BUILD
     BUILD -->|"creates"| AGENT
@@ -28,9 +29,10 @@ flowchart TD
     AGENT --> CONTEXT["context.py<br/>keeps the conversation small enough"]
     AGENT --> GUARD["permissions.py and hooks.py<br/>may this happen?"]
     GUARD --> TOOLS["tools.py<br/>files and commands"]
+    GUARD --> LOOK["search.py and git.py<br/>find text, see changes"]
     GUARD --> MCP["mcp.py<br/>tools from other programs"]
     GUARD --> HELPER["subagent.py<br/>a helper with its own loop"]
-    GUARD --> MORE["memory.py and skills.py<br/>facts and instructions"]
+    GUARD --> MORE["memory.py, skills.py and plan.py<br/>facts, instructions and steps"]
     TOOLS --> SANDBOX["sandbox.py<br/>closed-off space for commands"]
     TOOLS --> UNDO["undo.py<br/>a copy before each change"]
     AGENT -->|"every step"| SESSIONS["sessions.py<br/>saves the conversation"]
@@ -42,22 +44,28 @@ each one starts with a short explanation.
 | Read | File | What it does |
 |---|---|---|
 | First | `agent.py` | The loop. Everything else exists to help it or to keep it safe |
-| | `tools.py` | What the model can ask for: `list_files`, `read_file`, `write_file` and `run_command` |
+| | `tools.py` | What the model can ask for: `list_files`, `read_file`, `write_file`, `edit_file` and `run_command` |
 | | `permissions.py` | Rules that allow, ask about or block an action |
-| | `model.py` | The only file that talks to a model |
+| | `model.py` | The only file that talks to a model. `stream.py` helps it to read an answer while it is being written |
 | Then | `prompt.py` | What the model is told at the start |
 | | `context.py` | Measures how full the model's context is, and replaces old messages with a summary |
 | | `sessions.py` | Saves every step, and reads it back to continue later |
 | | `memory.py` | Facts for later conversations, with the tools `remember` and `forget` |
 | | `build.py` | Creates one agent from all these parts. The chat and the evals both use it |
-| Extras | `skills.py` | Your own instructions, with the tool `use_skill` |
+| Extras | `search.py`, `git.py` | The tools `search_text`, `git_changes` and `git_history`. They only look |
+| | `plan.py` | The steps of a bigger task, with the tool `update_plan` |
+| | `skills.py` | Your own instructions, with the tool `use_skill` |
 | | `hooks.py` | Your own programs, which run before or after a tool |
 | | `subagent.py` | The tool `delegate`: a second agent with an empty conversation |
 | | `mcp.py`, `mcp_process.py` | Tools from other programs. The second file starts them and passes messages |
 | | `sandbox.py` | Runs commands in a closed-off space |
 | | `undo.py` | Copies files before they change, and puts them back |
-| Around it | `cli.py` | Reads what you type, shows what happens and asks for your approval |
-| | `config.py` | Settings, from environment variables and `.env` |
+| Around it | `cli.py` | The program itself: the options, the chat and its commands |
+| | `screen.py` | Shows what happens and asks for your approval, in plain text |
+| | `fancy.py` | The same with colors, menus and live text. `live.py`, `markdown.py` and `prompts.py` help it |
+| | `diff.py` | Shows a change to a file as its lines |
+| | `config.py` | Settings, and which API key may go to which server |
+| | `setup.py` | The first start: `harness --setup` |
 | | `doctor.py` | The setup check: `harness --check` |
 | | `evals.py` | Small tasks with an automatic check: `harness-eval` |
 | | `text.py` | Removes hidden characters, so nothing can be hidden from you on the screen |
@@ -76,7 +84,7 @@ sequenceDiagram
     You->>C: When is my essay due?
     C->>A: run(request)
     A->>A: Is there enough room? If not, summarize first
-    loop Until the model answers without asking for a tool (15 steps at most)
+    loop Until the model answers without asking for a tool (15 steps at most, or 40 with a plan)
         A->>M: The conversation and the list of tools
         M->>A: Please use read_file on deadlines.txt
         A->>A: Is this allowed?
@@ -119,8 +127,11 @@ flowchart TD
 - **Block rules match widely and allow rules match strictly.** In case of doubt, it asks or blocks.
 - **What you approve is what runs.** The path or command is worked out first, and that exact value is used from then on.
 - The standard rules allow `list_files` and `read_file`. Writing files and running commands ask first.
-- Two other tools don't ask either, because they are harmless themselves: `use_skill` reads your own instructions, and
-  `delegate` starts a helper. What the helper wants to do is checked in the same way.
+- An `edit_file` is turned into a `write_file` with the whole new text before the rules look at it. So one rule covers both.
+- A few other tools don't ask either, because they are harmless themselves: `use_skill` reads your own instructions, `update_plan`
+  keeps a list, and `delegate` starts a helper. What the helper wants to do is checked in the same way. `search_text` and the
+  Git tools only show files that `read_file` may read without asking. The Git tools do ask first, because they start a program.
+- While the agent is making a plan for `/plan`, every tool that could change something is refused.
 
 ## What the model gets to see
 
@@ -145,6 +156,9 @@ Everything is in `.ai-harness` in your home folder, never in the project you wor
 | File or folder | What is in it |
 |---|---|
 | `permissions.json` | Your rules. Made with safe rules the first time |
+| `settings.env` | The model you chose, and your API key if you use one |
+| `history.jsonl` | What you typed, for the Up key |
+| `trusted.json` | Projects whose own `.env` you said yes to |
 | `hooks.json`, `mcp.json`, `skills/` | Your own programs, outside tools and instructions. You make these |
 | `memory.md` | Remembered facts, one per line |
 | `sessions/` | One file per conversation, with one step per line |
@@ -171,7 +185,8 @@ open the `.ai-harness` folder.
 
 ## Choices worth understanding
 
-- **Only Python's standard library.** A framework would hide the parts this project wants to show.
+- **No framework.** It would hide the parts this project wants to show. Only the screen uses two small packages, `rich` and
+  `prompt_toolkit`, and everything else is Python's standard library.
 - **One format for all models.** Ollama, Claude and many others accept the same `/chat/completions` requests. So
   another provider is a change of settings, not of code.
 - **One tool at a time, and one model call at a time.** That is easy to follow, and a laptop can't do more anyway.
@@ -184,7 +199,7 @@ open the `.ai-harness` folder.
 
 | You want to | Do this |
 |---|---|
-| Use another model or provider | Change `.env`. No code is needed |
+| Use another model or provider | Run `harness --setup`. No code is needed |
 | Add instructions for a task you do often | Write a [skill](docs/phase-6-skills-and-hooks.md). No code is needed |
 | Connect an existing outside tool | Add it to [`mcp.json`](docs/phase-9-mcp.md). No code is needed |
 | Always check or block something | Write a [hook](docs/phase-6-skills-and-hooks.md) |
@@ -196,7 +211,6 @@ open the `.ai-harness` folder.
 
 ## What it doesn't do
 
-- It shows an answer when it is complete, not word by word.
 - It works in one folder at a time, and only in a terminal.
 - It has no built-in web search. An MCP server can add that.
 - It only connects to MCP servers on your own computer.

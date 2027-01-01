@@ -18,6 +18,12 @@ def calls(name, /, **arguments):
     return Reply({"role": "assistant", "content": "", "tool_calls": [call]})
 
 
+@pytest.fixture(autouse=True)
+def own_home(tmp_path, monkeypatch):
+    """No test may read or change the real folder of the harness, such as your settings.env."""
+    monkeypatch.setenv("HARNESS_HOME", str(tmp_path / "home"))
+
+
 @pytest.fixture
 def harness(tmp_path, monkeypatch):
     """run(options, typed lines, model replies) -> (exit code, what the model was sent)"""

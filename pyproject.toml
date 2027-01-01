@@ -1,8 +1,9 @@
 [project]
-name = "ai-harness"
-version = "0.1.0"
+# "ai-harness" was taken on PyPI. Only the name to install differs: the code is still `ai_harness`.
+name = "learn-ai-harness"
+version = "0.2.0"
 description = "A small AI agent harness in plain Python, built one phase at a time."
-readme = "README.md"
+dynamic = ["readme"]  # README.md, with links that also work outside GitHub. See below.
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -13,28 +14,70 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Education",
     "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development",
 ]
-dependencies = []  # Standard library only, so every part is visible in src/.
+# Only for the screen. Everything about the agent itself is plain Python, so every part is visible in src/.
+dependencies = [
+    "prompt_toolkit>=3.0.51",
+    "rich>=13.9",
+]
 
 [project.urls]
 Repository = "https://github.com/heetkanani/ai-harness"
 Issues = "https://github.com/heetkanani/ai-harness/issues"
+Changelog = "https://github.com/heetkanani/ai-harness/blob/main/CHANGELOG.md"
 
 [project.scripts]
 harness = "ai_harness.cli:main"
+learn-ai-harness = "ai_harness.cli:main"  # So `uvx learn-ai-harness` works too.
 harness-eval = "ai_harness.evals:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
 
 [build-system]
-requires = ["hatchling>=1.27"]  # The first version that knows license = "MIT".
+requires = ["hatchling>=1.27", "hatch-fancy-pypi-readme>=25.1"]  # 1.27 is the first that knows license = "MIT".
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ai_harness"]
+
+# `harness --setup` can add these examples, also for people who don't have this folder.
+[tool.hatch.build.targets.wheel.force-include]
+"examples/skills" = "ai_harness/examples/skills"
+"examples/hooks" = "ai_harness/examples/hooks"
+"examples/mcp" = "ai_harness/examples/mcp"
+
+# What goes in the source package. A list of what we want, so a private file is never published by accident.
+# LICENSE, pyproject.toml and .gitignore are always added.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "tests", "evals", "examples", "Modelfile", ".env.example", "README.md", "CHANGELOG.md"]
+
+# The README is also our page on PyPI. There, a link such as "docs/phase-1.md" leads nowhere. So while building,
+# each one becomes a full address on GitHub, for exactly this version. README.md itself doesn't change.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+fragments = [{ path = "README.md" }]
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]  # Images: ![text](file)
+pattern = '(!\[[^\]]*\]\()(?!https?://)([^)\s]+)'
+replacement = '\1https://raw.githubusercontent.com/heetkanani/ai-harness/v$HFPR_VERSION/\2'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]  # Links in the page: [text](#part)
+pattern = '\]\((#[^)\s]+)'
+replacement = '](https://github.com/heetkanani/ai-harness/blob/v$HFPR_VERSION/README.md\1'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]  # Links to files: [text](file)
+pattern = '\]\((?!https?://)([^)\s]+)'
+replacement = '](https://github.com/heetkanani/ai-harness/blob/v$HFPR_VERSION/\1'
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

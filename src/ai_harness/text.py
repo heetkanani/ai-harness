@@ -30,3 +30,8 @@ def printable(text: str) -> str:
 def one_clean_line(text: str) -> str:
     """For storing: a single line with hidden characters removed."""
     return " ".join("".join(c for c in " ".join(text.split()) if is_visible(c)).split())
+
+
+def plain_name(name: str) -> str:
+    """A file name for a list. A name with a line break in it could otherwise look like two files."""
+    return name if all(map(is_visible, name)) else ascii(name)

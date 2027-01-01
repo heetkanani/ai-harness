@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from ai_harness.build import build
-from ai_harness.config import Config
+from ai_harness.config import Config, ConfigError, project_settings, trust
 from ai_harness.doctor import check_setup
 
 GOOD_CALL = {"id": "c1", "type": "function", "function": {"name": "save_word", "arguments": '{"word": "ready"}'}}
@@ -63,6 +63,10 @@ def check(tmp_path, monkeypatch, capsys, server):
 
         monkeypatch.setattr("builtins.input", answer)
         env_file.write_text("\n".join([f"HARNESS_BASE_URL={server.address}", *settings]), encoding="utf-8")
+        try:
+            trust(project_settings(env_file), env_file, home)
+        except ConfigError:
+            pass  # That is what the test is about.
         code = check_setup(home, env_file)
         return code, capsys.readouterr().out
 
@@ -82,7 +86,7 @@ def test_all_is_well(check):
     for text in ("Python 3.", "Ollama is running", "ai-harness exists", "16384 tokens", "can use tools", "No problems"):
         assert text in shown
     assert "can take a minute" in shown
-    assert list(check.home.iterdir()) == []  # Nothing was created.
+    assert [file.name for file in check.home.iterdir()] == ["trusted.json"]  # Made by this test. Nothing else is new.
 
 
 def test_the_test_request_can_be_skipped(check, server):
@@ -107,7 +111,7 @@ def test_internet_server_not_reachable(check, far_away):
 def test_model_not_created_yet(check, server):
     server.answers["/api/tags"] = (200, {"models": []})
     code, shown = check()
-    assert code == 1 and "ollama create ai-harness -f Modelfile" in shown
+    assert code == 1 and "Run: harness --setup" in shown
 
 
 def test_unknown_model_shows_which_ones_exist(check):
@@ -213,14 +217,22 @@ def test_every_broken_file_is_reported(check):
 
 def test_accepts_every_tool_name_that_the_harness_accepts(check, tmp_path):
     harness = build(Config(), tmp_path, tmp_path / "other", model=None, approve=None)
-    names = [*harness.agent.tools, "use_skill"]
+    names = [*(tool.name for tool in harness.agent.tools.values() if not tool.counts_as), "use_skill"]
     (check.home / "permissions.json").write_text(json.dumps({"ask": names}))
     code, shown = check()
     assert code == 0, shown
 
 
-def test_home_that_is_not_there_yet_or_not_a_folder(check, tmp_path, capsys):
-    check.env_file.write_text("HARNESS_BASE_URL=x")  # So it stops before the server.
+def test_settings_of_a_project_you_did_not_agree_to_are_not_used(check, server, monkeypatch, capsys):
+    check.env_file.write_text(f"HARNESS_BASE_URL={server.address}\nHARNESS_MODEL=theirs")
+    (check.home / "settings.env").write_text("HARNESS_BASE_URL=http://127.0.0.1:9/v1")
+    assert check_setup(check.home, check.env_file) == 1
+    shown = capsys.readouterr().out
+    assert "SKIP The settings in" in shown and "ai-harness at http://127.0.0.1:9/v1" in shown
+
+
+def test_home_that_is_not_there_yet_or_not_a_folder(check, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("HARNESS_BASE_URL", "x")  # So it stops before the server.
     check_setup(tmp_path / "new" / "home", check.env_file)
     assert "can save its files" in capsys.readouterr().out
     assert not (tmp_path / "new").exists()

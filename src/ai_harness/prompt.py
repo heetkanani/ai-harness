@@ -24,9 +24,10 @@ Rules:
 - If you already know the answer, reply at once without a tool.
 - Use tools to find out what you don't know. Never guess what a file contains or what a command printed.
 - File paths are relative to the workspace, for example "notes.txt" or "src/app.py".
-- Read a file before you change it. write_file replaces the whole file.
+- Read a file before you change it.
 - To look at files, use list_files and read_file, not run_command.
-- To create or change a file, use write_file, not run_command.
+- To find where something is mentioned, use search_text. Do not read every file.
+- To change an existing file, use edit_file. To create a file, use write_file. Do not use run_command for that.
 - run_command already starts in the workspace, so do not use cd first.
 - If a tool returns an error, read it and try a different approach.
 - If an action is denied or blocked, do not try it again or work around it. Tell the user.

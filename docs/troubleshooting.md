@@ -1,10 +1,12 @@
 # When something doesn't work
 
-Start with this, in the `ai-harness` folder. It finds most problems and tells you how to fix them:
+Start with this. It finds most problems and tells you how to fix them:
 
 ```shell
-uv run harness --check
+harness --check
 ```
+
+If you work in a copy of the project, type `uv run harness` instead of `harness` everywhere on this page.
 
 Fix the first `FIX` and run it again, because one problem can cause others.
 
@@ -14,15 +16,16 @@ Fix the first `FIX` and run it again, because one problem can cause others.
 |---|---|
 | `uv` or `ollama` is not recognized, or not found | Close the terminal and open a new one. If you use a terminal inside an editor, restart the editor |
 | `git` is not recognized, or not found | Install it. On Windows: `winget install --id Git.Git -e`. Then open a new terminal |
-| `Failed to spawn: harness` | You are in another folder. Go to the `ai-harness` folder first |
-| `no Modelfile or safetensors files found` | The same: go to the `ai-harness` folder first |
+| `harness` is not recognized, or not found | Run `uv tool update-shell`, then close the terminal and open a new one |
+| `Failed to spawn: harness` | With `uv run harness`, you must be in the folder of the project |
+| Colors, boxes or menus look broken | Start it with `harness --plain` |
 
 ## The model
 
 | What you see | What to do |
 |---|---|
 | `Could not reach http://localhost:11434` | Ollama is not running. Open the Ollama app, or run `ollama serve` |
-| `HTTP 404`, or the model does not exist yet | Run `ollama create ai-harness -f Modelfile` |
+| `HTTP 404`, or the model does not exist yet | Run `harness --setup` |
 | An error that the model needs more system memory | Close other programs, such as a browser with many tabs, and try again |
 | It is very slow | 20 to 60 seconds for each step is normal on a laptop without a graphics card. A long file or conversation takes longer. Type `/new` to start with an empty one |
 | `No reply after 600 seconds` | Ask for something smaller. Or set `HARNESS_TIMEOUT` to a higher number |
@@ -33,8 +36,8 @@ Fix the first `FIX` and run it again, because one problem can cause others.
 
 | What you see | What to do |
 |---|---|
-| It still uses the local model | The name must be exactly `.env`, in the `ai-harness` folder. Notepad may have made it `.env.txt`. Also remove the `# ` in front of the lines you use |
-| `HTTP 401` | The key is wrong, or it is from another provider. If `HARNESS_BASE_URL` is in `.env`, the key must be in there too |
+| It still uses the local model | Run `harness --setup` and choose your own key. If you use a `.env` file: Notepad may have made it `.env.txt`, and the lines may not start with `# ` |
+| `HTTP 401` | The key is wrong, or it is from another provider. The key and `HARNESS_BASE_URL` must be in the same place |
 | `HTTP 404` | Check `HARNESS_MODEL`. The provider has to know that exact name |
 | `can't be read. Save it as UTF-8 text` | Save the file again in your editor, with the encoding UTF-8 |
 
@@ -61,4 +64,4 @@ starts as if it were new. You can always rename it back.
 ## Still stuck?
 
 [Open an issue](https://github.com/heetkanani/ai-harness/issues) with what you typed, what you saw, and what
-`uv run harness --check` says. Remove private things first, such as your name in a folder path. Never share your API key.
+`harness --check` says. Remove private things first, such as your name in a folder path. Never share your API key.

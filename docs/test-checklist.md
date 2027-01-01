@@ -3,6 +3,9 @@
 This checklist tests every phase with the free local model. Do one phase at a time.
 You can stop after any phase and go on another day.
 
+It is for people who work on the harness itself. Do you only want to use it? [Try everything, step by step](try-everything.md) is
+shorter, and needs only the `harness` command.
+
 Good to know before you start:
 
 - Use **PowerShell**, and copy one block at a time.
@@ -12,17 +15,19 @@ Good to know before you start:
   you should *see*.
 - A small model sometimes makes a mistake. If a ⏳ step goes wrong, type `/new` and try it once more.
   If it goes wrong twice, write it down.
+- Since phase 13, questions are a small menu. Press `y` for yes, `a` for always and `n` for no, or use the arrow keys and Enter.
 - Lines that start with `You:` are typed in the chat. Don't type the word `You:` itself.
 
 ## The quick way
 
-This tests phases 5 to 10 for you, with the real model, in a temporary folder. It takes about 10 minutes:
+This tests phases 5 to 15 for you, with the real model, in a temporary folder. It takes about 25 minutes:
 
 ```powershell
 uv run python examples/try_all.py
 ```
 
-Phases 1 to 4 are only in the steps below. Doing phases 5 to 10 by hand as well teaches you more.
+To test only a few phases, add their numbers: `uv run python examples/try_all.py 12 14`. Phases 1 to 4, 11, 13 and 16 are only in the
+steps below. Doing the others by hand as well teaches you more.
 
 ## Start here (every time you open a new PowerShell window)
 
@@ -322,6 +327,72 @@ uv run harness -w $work --sandbox
 - [ ] ⏳ `You: Run this command: ls /mnt/c/Windows` Answer `y`. It fails, because your other files don't exist in there.
 - [ ] ⏳ `You: Run this command: cat .env` Answer `y`. It does not show `not-a-real-key`.
 - [ ] `You: /exit`
+
+## Phase 11: easy setup
+
+```powershell
+uv run harness --setup
+```
+
+- [ ] Press Enter for the free local model. It says that the model is ready, and downloads nothing.
+- [ ] If it asks about examples, answer `y`. You see each file it added, and everything is in `playground\test-home`.
+- [ ] Press Enter at the last question. It ends with `No problems found.`
+
+## Phase 12: safe file editing
+
+```powershell
+1..300 | ForEach-Object { "shop_${_}: port = $(8000 + $_), timeout = 30" } | Set-Content "$work\shops.txt"
+Copy-Item "$work\shops.txt" "$work\before.txt"
+uv run harness -w $work
+```
+
+- [ ] ⏳ `You: In shops.txt, change the timeout of shop_250 to 60. Leave everything else as it is.` You see one line with `-` and one with
+      `+`. Answer `y`. Then `You: /exit`
+- [ ] `Compare-Object (Get-Content "$work\before.txt") (Get-Content "$work\shops.txt")` shows only that one line, before and after.
+
+## Phase 13: a better screen
+
+```powershell
+uv run harness -w $work
+```
+
+- [ ] Type `/`. A list of commands appears. Press the arrow keys to choose one, and Esc to close it.
+- [ ] ⏳ `You: Write a short story about a lighthouse, in three paragraphs.` The words appear while it writes.
+- [ ] Ask for another story, and press Ctrl+C. It stops at once, and you can type again.
+- [ ] Press the Up key. What you typed before comes back.
+- [ ] `You: /exit`. Then start `uv run harness -w $work --plain`. Everything is plain text now. `You: /exit`
+
+## Phase 14: planning
+
+```powershell
+uv run harness -w $work
+```
+
+- [ ] ⏳ `You: /plan Make two files: one.txt with the text 1, and two.txt with the text 2` You see a list of steps. Answer `n`.
+      `Get-ChildItem $work` in another window shows that nothing was made.
+- [ ] ⏳ Type the same again, and answer `y`. It asks before each file, and ticks off the steps. Then `You: /exit`
+
+## Phase 15: search and Git
+
+```powershell
+git -C $work init --quiet
+git -C $work add deadlines.txt
+git -C $work -c user.name=Test -c user.email=test@example.com commit --quiet -m "First version"
+Add-Content "$work\deadlines.txt" "Art project: January 20"
+uv run harness -w $work
+```
+
+- [ ] `You: /diff` shows the new line with a `+`.
+- [ ] ⏳ `You: Which files mention the word January?` It uses the search, and names `deadlines.txt`.
+- [ ] ⏳ `You: What changed since the last commit?` Answer `y`. It tells you about the art project.
+- [ ] `You: /exit`
+
+## Phase 16: publishing
+
+- [ ] `uv run harness --version` shows `learn-ai-harness 0.2.0`.
+- [ ] `uv build --out-dir "$env:TEMP\harness-build"` ends with `Successfully built`, twice.
+
+Publishing for real can't be undone, so that is not part of this test. [Phase 16](phase-16-publishing.md) has the steps.
 
 ## Clean up
 

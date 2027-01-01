@@ -6,13 +6,19 @@ Rules are checked in this order, and the first match wins:
     2. "always for this session" answers you already gave -> runs
     3. ask     -> asks you
     4. allow   -> runs
-    5. nothing matched -> asks you (except use_skill, which only reads your own instructions)
+    5. nothing matched -> asks you, except for tools that are harmless themselves: search_text,
+       update_plan, use_skill and delegate
 
 A rule is a tool name, or a tool name and a pattern where * means "anything":
 
     "read_file"               every use of read_file
     "write_file: notes/*"     only files in the notes folder
     "run_command: git status" only this exact command
+
+search_text and git_changes show text from many files at once. So they leave out every file that
+read_file may not open without asking, and every file that a block or ask rule of their own is about:
+
+    "search_text: drafts/*"   as a block rule: never show text from the drafts folder
 
 Tools from other programs (see mcp.py) are called "server__tool". Their pattern is compared with all
 arguments as JSON. Block and ask rules also look at each text and each argument in it on its own:
@@ -31,6 +37,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ALLOW, ASK, BLOCK = "allow", "ask", "block"
+# Tools whose target is a path in the workspace.
+FILE_TOOLS = ("list_files", "read_file", "write_file", "search_text", "git_changes", "git_history")
 
 DEFAULT_RULES = {
     BLOCK: [
@@ -77,7 +85,7 @@ class Rule:
         tool, pattern = tool.strip(), pattern.strip().lower()
         if colon and not pattern:
             raise RulesError(f"The rule '{text}' has nothing after the colon.")
-        if tool not in ("list_files", "read_file", "write_file"):
+        if tool not in FILE_TOOLS:
             pattern = " ".join(pattern.split())
         else:  # Write paths the way the harness does: "secrets/a.txt".
             pattern = pattern.replace("\\", "/").removeprefix("./")
@@ -186,6 +194,17 @@ class Permissions:
                 return Decision(ALLOW, rule.text)
         return Decision(otherwise, "no rule matched")
 
+    def may_show(self, tool: str, folder: str, file: str) -> bool:
+        """May this tool, which is already allowed for this folder, show a file inside it?
+
+        A rule about the whole folder was handled before the tool started. A rule that is only about
+        the file was not, and there is no moment to ask you. So then the file is left out.
+        """
+        for rule in self.rules[BLOCK] + self.rules[ASK]:
+            if rule.matches_anywhere(tool, file) and not rule.matches_anywhere(tool, folder):
+                return False
+        return self.decide("read_file", file).action == ALLOW
+
     def all_rules(self) -> list[Rule]:
         return [rule for rules in self.rules.values() for rule in rules]
 
@@ -201,7 +220,8 @@ class Permissions:
         if self.session:
             lines.append("  always for this session:")
             lines += [f"    {tool}: {target}" for tool, target in sorted(self.session)]
-        lines.append("  anything else: ask (except use_skill, which only reads your own skills)")
+        lines.append("  anything else: ask (except search_text, update_plan, use_skill and delegate, which change")
+        lines.append("  nothing. search_text leaves out files that read_file would ask about)")
         return "\n".join(lines)
 
 
