@@ -1,0 +1,77 @@
+# Puts a new version on PyPI, so others can install it. Runs when you publish a release on GitHub.
+# There is no password or key: PyPI trusts this file in this repository ("Trusted Publishing").
+# The steps for the owner are in docs/phase-16-publishing.md.
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+permissions: {} # Nothing by default. Each job gets only what it needs.
+
+jobs:
+  tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: Build and check the package
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # Nothing from an earlier run can end up in the package.
+
+      # A version on PyPI can never be replaced, so first look for the mistakes that are easy to make.
+      - name: Check the version and the changelog
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(uv version --short)"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The release tag is $TAG, but pyproject.toml has version $version. The tag must be v$version."
+            exit 1
+          fi
+          if grep -F "## $version" CHANGELOG.md | grep -F "not released yet"; then
+            echo "::error::CHANGELOG.md still says that $version is not released yet. Write the date there."
+            exit 1
+          fi
+
+      - run: uv build --no-sources
+      - run: uvx twine@7.0.0 check --strict dist/*
+      - name: Install the package and start it
+        run: |
+          uv run --isolated --no-project --with dist/*.whl harness --version
+          uv run --isolated --no-project --with dist/*.tar.gz harness --version
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: dist/
+          if-no-files-found: error
+
+  # A separate job, because only this one may speak to PyPI. It runs no code of our own.
+  publish:
+    name: Publish on PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/learn-ai-harness/
+    permissions:
+      id-token: write # Lets GitHub prove to PyPI that this is really our workflow.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

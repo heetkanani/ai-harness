@@ -177,6 +177,7 @@ def skill_tool(skills: list[Skill]) -> Tool | None:
         target_argument="name",
         stop_if_denied=False,
         safe=True,
+        only_looks=True,
         keep_result=True,
     )
 

@@ -9,12 +9,16 @@ from typing import Callable
 
 from .agent import Agent
 from .config import Config
+from .git import TOOL_NAMES as GIT_TOOLS
+from .git import git_tools
 from .hooks import Hooks, load_hooks
 from .mcp import Servers, load_servers
 from .memory import Memory, MemoryProblem
-from .permissions import Permissions, load_permissions
+from .permissions import ALLOW, Permissions, load_permissions
+from .plan import plan_tool
 from .prompt import build_opening
 from .sandbox import Sandbox
+from .search import search_tool
 from .skills import TOOL_NAME as USE_SKILL
 from .skills import Skill, load_skills, skill_tool, skills_prompt
 from .subagent import delegate_tool, helper_opening
@@ -25,8 +29,12 @@ from .undo import Changes
 class Progress:
     """What to do when something happens. Does nothing; the terminal has a version that prints."""
 
+    # Gets the model's text piece by piece, while it is being written. None means: only the whole reply.
+    text: Callable[[str], None] | None = None
+
     def thinking(self) -> None: ...
     def reply(self, reply) -> None: ...
+    def plan(self, steps: str) -> None: ...
     def tool(self, name: str, arguments: str, result: str) -> None: ...
     def full(self, percent: int) -> None: ...
     def summary(self, percent: int) -> None: ...
@@ -76,14 +84,24 @@ def build(
     skills, skill_problems = load_skills(home / "skills")
 
     servers = load_servers(home / "mcp.json")
-    helper_tools = workspace.tools() + ([skill_tool(skills)] if skills else [])
+
+    def may_show(tool: str, folder: str, file: str) -> bool:
+        """For tools that show many files at once, and so can't ask you about each one."""
+        return permissions.may_show(tool, folder, file) and hooks.may_show(tool, folder, file)
+
+    helper_tools = workspace.tools() + [search_tool(workspace, may_show), *git_tools(workspace, may_show)]
+    helper_tools += [skill_tool(skills)] if skills else []
     tools = helper_tools + memory.tools()
+    tools.append(plan_tool(lambda: agent.plan, lambda steps: save_plan(steps)))
     tools.append(delegate_tool(lambda: make_helper(), progress.helper_start, progress.helper_end))
-    # use_skill always counts, so a rule about it is still fine after you deleted your last skill.
-    tool_names = [*dict.fromkeys([*(tool.name for tool in tools), USE_SKILL, *servers.names])]
+    # These always count, so a rule about them is still fine without skills, or outside a Git project.
+    own_names = [tool.name for tool in tools if not tool.counts_as]
+    tool_names = [*dict.fromkeys([*own_names, USE_SKILL, *GIT_TOOLS, *servers.names])]
     permissions = load_permissions(home / "permissions.json", tool_names)
     hooks = load_hooks(home / "hooks.json", tool_names)
     hooks.workspace = workspace.root
+    workspace.may_read = lambda path: permissions.decide("read_file", path).action == ALLOW
+    workspace.may_quote = lambda path: hooks.may_show("read_file", path, path)
 
     def opening() -> list[dict]:
         return build_opening(workspace.root, memory.for_prompt()[0], skills_prompt(skills), sandbox.shell if sandbox else "")
@@ -94,6 +112,10 @@ def build(
         except MemoryProblem:  # Not worth stopping a task for.
             return agent.opening
 
+    def save_plan(steps: str) -> None:
+        agent.plan = steps
+        progress.plan(steps)
+
     def make_agent(tools: list[Tool], opening: list[dict], **more) -> Agent:
         return Agent(
             model=model,
@@ -103,6 +125,7 @@ def build(
             approve=approve,
             hooks=hooks,
             on_thinking=progress.thinking,
+            on_text=progress.text,
             on_reply=progress.reply,
             on_tool=progress.tool,
             on_full=progress.full,

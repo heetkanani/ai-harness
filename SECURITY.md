@@ -20,9 +20,11 @@ An AI model can make mistakes, and a text it reads can trick it. So the harness,
 model, decides what happens:
 
 - It asks you before it changes a file or runs a command, unless your rules allow it.
+- Searching and the Git tools never show the model a file that it may not read, and they don't run programs that a project added to its Git settings.
 - The file tools can't leave the folder you chose, and can't open `.env` files.
-- A project you downloaded can't change your rules, or add skills, hooks or MCP servers.
-- Your API key is not given to commands, hooks and MCP servers, and is not in logs or error messages.
+- A project you downloaded can't change your rules, or add skills, hooks or MCP servers. Its `.env` can't choose another model or server
+  unless you agree.
+- Your saved API key only goes to the server you saved it for, also if that server points to another one. It is not given to commands, hooks and MCP servers, and is not in logs or error messages.
 - With `--sandbox`, commands can't change files outside your workspace, see your private files or use the internet.
 
 A way around one of these is a security problem. Please report it.

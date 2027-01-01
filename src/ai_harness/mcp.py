@@ -41,7 +41,7 @@ from .tools import Tool, ToolError, environment, shorten
 NEW_VERSION = "2026-07-28"
 OLD_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 WRONG_VERSION = -32022  # The error a server gives when it doesn't speak our version.
-CLIENT = {"name": "ai-harness", "version": "0.1.0"}
+CLIENT = {"name": "ai-harness", "version": "0.2.0"}
 
 START_SECONDS = 30  # npx may have to download the server first.
 HELLO_SECONDS = 15  # Some older servers ignore a hello they don't know. But npx can take this long too.

@@ -15,6 +15,7 @@ from . import context
 from .hooks import Hooks
 from .model import Model, ModelError, Reply
 from .permissions import ALLOW, ASK, BLOCK, Decision, Permissions
+from .plan import DO_THE_PLAN, MAX_PLANNED_STEPS, ONLY_PLANNING
 from .sessions import SessionError
 from .tools import MAX_OUTPUT_CHARS, Tool, ToolError
 
@@ -44,6 +45,7 @@ class Agent:
         approve: Callable[[Tool, dict, str], str],  # Returns "yes", "always" or "no".
         hooks: Hooks | None = None,
         on_thinking: Callable[[], None] = lambda: None,
+        on_text: Callable[[str], None] | None = None,  # Gets the text piece by piece, if you want that.
         on_reply: Callable[[Reply], None] = lambda reply: None,
         on_tool: Callable[[str, str, str], None] = lambda name, arguments, result: None,
         on_full: Callable[[int], None] = lambda percent: None,
@@ -59,11 +61,14 @@ class Agent:
         self.approve = approve
         self.hooks = hooks or Hooks()
         self.on_thinking = on_thinking
+        self.on_text = on_text
         self.on_reply = on_reply
         self.on_tool = on_tool
         self.on_full = on_full
         self.on_summary = on_summary
         self.renew_opening = renew_opening or (lambda: self.opening)
+        self.planning = False  # If so, nothing may be changed. See plan.py.
+        self.plan = ""  # The steps of the task it is working on, if it made a plan.
         self.meter = context.Meter(context_tokens)
         self.log = log  # Saves each step. If saving fails, the turn stops: no unlogged actions.
         self.reset()
@@ -74,6 +79,7 @@ class Agent:
         `messages` IS the context the model sees. Resuming just means filling it again.
         """
         self.messages = [*self.opening, *(earlier or [])]
+        self.plan = ""
         self.meter.forget()
 
     def update_opening(self, opening: list[dict]) -> None:
@@ -105,10 +111,15 @@ class Agent:
         self.refused: set[str] = set()  # Side tasks you said no to during this request.
         self.uses: Counter[str] = Counter()  # How often each tool was used for this request.
         self.denied = False  # Did your "no" end this request?
+        if user_text != DO_THE_PLAN:
+            self.plan = ""
         self.keep = ""  # The skill being followed. A summary must not lose its instructions.
         self.offered = self._tools_for(user_text if typed is None else typed)
         schemas = [tool.schema() for tool in self.offered.values()]
-        request = {"role": "user", "content": user_text}
+        content = user_text
+        if self.plan:  # Older messages may be summarized before it starts, and the plan must not get lost.
+            content += f"\n\nYour plan:\n{self.plan}"
+        request = {"role": "user", "content": content}
         size, fixed = context.estimate(request), self._fixed_size(schemas)
         if size > 0.4 * self.meter.limit or fixed + size > 0.65 * self.meter.limit:
             what = "Your message" if typed is None else "This skill with your text"
@@ -141,10 +152,11 @@ class Agent:
         self.log("turn_end", messages=len(messages))
         self.messages += messages
 
-    def _ask_model(self, messages: list[dict], schemas: list[dict]) -> Reply:
+    def _ask_model(self, messages: list[dict], schemas: list[dict], show: bool = True) -> Reply:
         self.on_thinking()
         started = time.monotonic()
-        reply = self.model.chat(messages, schemas)
+        live = {"on_text": self.on_text} if show and self.on_text else {}
+        reply = self.model.chat(messages, schemas, **live)
         self.on_reply(reply)
         self.log(
             "model",
@@ -189,7 +201,8 @@ class Agent:
         new += recent
         if request is not None:
             keep = self.keep if context.estimate(self.keep) < 0.3 * limit else ""
-            new.append(context.continue_request(f"{request}\n\n{keep}" if keep else request))
+            plan = f"Your plan:\n{self.plan}" if self.plan else ""
+            new.append(context.continue_request("\n\n".join(filter(None, [request, keep, plan]))))
         self.log("summarized", messages=new, percent=percent)
         # A fact saved during this conversation may only have been in the messages that are now gone.
         self.opening = self.renew_opening()
@@ -209,7 +222,7 @@ class Agent:
                 return context.plain_summary(rest, max_chars), False
         ask = {"role": "user", "content": context.SUMMARY_REQUEST}
         try:
-            reply = self._ask_model([*self.opening, *rest, ask], schemas)
+            reply = self._ask_model([*self.opening, *rest, ask], schemas, show=False)
         except ModelError as error:
             if error.refused:  # Most likely too long after all.
                 return context.plain_summary(rest, max_chars), False
@@ -220,8 +233,10 @@ class Agent:
         return text, True
 
     def _loop(self, schemas: list[dict], request: str) -> str:
-        for step in range(MAX_STEPS):
-            if step:  # Before the first step, run() already made room.
+        step = 0
+        while step < (MAX_PLANNED_STEPS if self.plan else MAX_STEPS):
+            step += 1
+            if step > 1:  # Before the first step, run() already made room.
                 self._make_room(schemas, [], request)
             reply = self._ask_model(self.messages, schemas)
             tool_calls = reply.message.get("tool_calls")
@@ -261,7 +276,7 @@ class Agent:
                 self._add({"role": "assistant", "content": answer})
                 return answer
 
-        answer = f"I stopped after {MAX_STEPS} steps without finishing. Try a smaller task."
+        answer = f"I stopped after {step} steps without finishing. Try a smaller task."
         self._add({"role": "assistant", "content": answer})
         return answer
 
@@ -283,9 +298,14 @@ class Agent:
             if not isinstance(arguments, dict):
                 raise ToolError("The arguments must be a JSON object.")
             arguments = {k: COPIED.sub("", v) if isinstance(v, str) else v for k, v in arguments.items()}
+            if not tool.raw_schema:  # All of ours are text, but a model may write 5 instead of "5".
+                arguments = {k: str(v) if type(v) is int else v for k, v in arguments.items()}
             tool.check_arguments(arguments)
+            if self.planning and not tool.only_looks:
+                return ONLY_PLANNING
 
             target = tool.target(arguments)
+            counts_as = tool.counts_as or name
             # From here on only the real target counts. What is checked and approved is what runs.
             if tool.target_argument:
                 arguments = {**arguments, tool.target_argument: target}
@@ -293,16 +313,18 @@ class Agent:
                 return SKIPPED  # Asking again and again could wear you down.
             if tool.max_uses is not None and self.uses[name] >= tool.max_uses:
                 raise ToolError(f"{name} can only be used {tool.max_uses} times for one request. Go on without it.")
-            decision = self.permissions.decide(name, target, otherwise=ALLOW if tool.safe else ASK)
+            decision = self.permissions.decide(counts_as, target, otherwise=ALLOW if tool.safe else ASK)
             stopped = None
             if decision.action != BLOCK:
-                stopped = self.hooks.before_tool(name, target, arguments)
+                if tool.prepare:
+                    arguments = tool.prepare(arguments)
+                stopped = self.hooks.before_tool(counts_as, target, arguments)
                 if stopped is not None:
                     decision = Decision(BLOCK, "your hook")
             answer = self.approve(tool, arguments, target) if decision.action == ASK else None
             self.log(  # Before running, so even an action that crashes everything is on record.
                 "permission",
-                tool=name,
+                tool=counts_as,
                 target=target,
                 action=decision.action,
                 reason=decision.reason,
@@ -320,7 +342,7 @@ class Agent:
                     "Do not look for another way to do the same thing. Tell the user."
                 )
             if answer == "always":
-                self.permissions.allow_for_session(name, target)
+                self.permissions.allow_for_session(counts_as, target)
             elif decision.action == ASK and answer != "yes":
                 if tool.stop_if_denied:
                     raise Denied
@@ -330,9 +352,12 @@ class Agent:
             result = tool.function(**arguments)
             if tool.keep_result:
                 self.keep = result
-            added = self.hooks.after_tool(name, target, arguments, result)
+            added = self.hooks.after_tool(counts_as, target, arguments, result)
+            note = getattr(result, "note", "")
             if tool.outside_text:
                 result = f"{result}\n\n{OUTSIDE_TEXT}"
+            if note:  # After that line, or the model would take it for a part of the text.
+                result = f"{result}\n\n{note}"
             return f"{result}\n\n{added}" if added else result
         except (ToolError, OSError, ValueError, TypeError, RecursionError) as error:
             return f"Error: {error}"

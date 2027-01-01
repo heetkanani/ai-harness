@@ -10,122 +10,77 @@ tools, checks what it wants to do, and remembers the conversation. Claude Code i
 you can read and understand.
 
 - **Free to run.** It uses a local model by default. You can also use your own API key.
-- **Made for learning.** It uses only Python's standard library, and [each part is explained](#how-it-was-built).
-- **All the usual parts.** It has permissions, memory, skills, hooks, helpers, outside tools (MCP), a sandbox and undo.
+- **Made for learning.** Everything about the agent is plain Python, and [each part is explained](#how-it-was-built). Only the screen uses two
+  small packages.
+- **All the usual parts.** It has permissions, memory, skills, hooks, helpers, outside tools (MCP), planning,
+  a sandbox and undo.
 
-This is what it looks like when it fixes a bug. It is a real run with the free local model, shortened:
+This is what it looks like when it fixes a bug. It is a real run with the free local model:
 
-```text
-> uv run harness -w playground/shop "Run: python -m unittest. Then fix the bug in cart.py and run the tests again."
+![The harness in a terminal. It searched for a word, read cart.py, and now asks "Allow this change?". The old line is red and the new line is green. The answers are: Yes, Yes and always for this file, No.](docs/images/harness-screen.png)
 
-  The model wants to use run_command:
-    command: python -m unittest
-  Allow this? [y/a/N] y
-      -> Exit code: 1 .F. ... FAIL: test_discount_is_a_percentage
-  [tool: read_file {"path":"cart.py"}]
+**Start here:** [set it up](#setup) with two commands. Then [try everything](docs/try-everything.md), step by step. That takes about 45 minutes.
 
-  The bug is in the `total` function. The discount parameter is being treated as an
-  absolute amount rather than a percentage. Let me fix it:
-
-  The model wants to use write_file:
-    content:
-      | ...
-      |     return sum(prices) - sum(prices) * discount / 100
-      | ...
-    file: cart.py
-  Allow this? [y/a/N] y
-
-  The model wants to use run_command:
-    command: python -m unittest
-  Allow this? [y/a/N] y
-      -> Exit code: 0 ... Ran 3 tests ...
-
-Agent: Done. The bug was that the discount was being subtracted as an absolute amount
-instead of as a percentage. All tests now pass.
-```
-
-[Setup](#setup) · [Use it](#use-it) · [Coding examples](#coding-examples) · [Settings](#settings) · [Safety](#safety) · [Architecture](ARCHITECTURE.md) ·
+[Setup](#setup) · [Use it](#use-it) · [Try everything](docs/try-everything.md) · [Coding examples](#coding-examples) · [Settings](#settings) · [Safety](#safety) · [Architecture](ARCHITECTURE.md) ·
 [Problems?](docs/troubleshooting.md)
 
 ## Setup
 
-It is made for Windows, Mac and Linux. The automatic tests pass on all three, but so far it was only used by hand on
+You need [uv](https://docs.astral.sh/uv/) and [git](https://git-scm.com/downloads). uv also gets Python if you don't have it:
+
+- Windows: `winget install --id=astral-sh.uv -e` and `winget install --id=Git.Git -e`
+- Mac and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`. Git is usually there already
+
+For the free local model, also install [Ollama](https://ollama.com/download) and open it once. A computer with 16 GB of memory is
+recommended. Open a new terminal after that, and run:
+
+```shell
+uv tool install git+https://github.com/heetkanani/ai-harness
+harness --setup
+```
+
+Setup asks which model you want, and gets it ready:
+
+- **The free local model.** It asks before the download, which is about 3.3 GB.
+- **Your own API key**, such as from the [Claude Console](https://platform.claude.com). Your provider bills you for what you use. A
+  subscription for a chat app is something else, and doesn't include a key. Any provider with an OpenAI-style
+  `/chat/completions` API that supports tools should work, but so far only the local model was tested with real tasks.
+
+It can also add a few [examples](examples/README.md), and it ends with a check that says how to fix what doesn't work. You can repeat
+that check with `harness --check`. For other problems, see [When something doesn't work](docs/troubleshooting.md).
+
+It is made for Windows, Mac and Linux. The automatic tests run on all three, but so far it was only used by hand on
 Windows. If something goes wrong on your system, please [tell us](https://github.com/heetkanani/ai-harness/issues).
-
-You need [git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/). uv also gets Python if you
-don't have it. To install uv:
-
-- Windows: `winget install --id=astral-sh.uv -e`
-- Mac and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
-
-Open a new terminal after that, and run:
-
-```shell
-git clone https://github.com/heetkanani/ai-harness.git
-cd ai-harness
-uv sync
-```
-
-Now choose a model.
-
-### Option A: free local model
-
-Install [Ollama](https://ollama.com/download) and open it once. The model is a download of about
-3.3 GB. A computer with 16 GB of memory is recommended.
-
-```shell
-ollama pull qwen3.5:4b
-ollama create ai-harness -f Modelfile
-```
-
-### Option B: your own API key
-
-1. Get a key from your provider, such as the [Claude Console](https://platform.claude.com).
-   A subscription for a chat app is something else, and doesn't include a key.
-2. Copy the example: `cp .env.example .env`. The name must be exactly `.env`.
-3. Open `.env`. Remove the `# ` in front of each `HARNESS_` line of your provider, and fill in your key.
-
-Your provider bills you for what you use. Never share or commit `.env`. Any provider with an
-OpenAI-style `/chat/completions` API that supports tools should work. So far, only the local model was tested
-with real tasks.
-
-### Check your setup
-
-```shell
-uv run harness --check
-```
-
-This tells you what works, and how to fix what doesn't. For other problems, see
-[When something doesn't work](docs/troubleshooting.md).
 
 ## Use it
 
-Run these from the `ai-harness` folder. First copy the small practice project to `playground`, a folder that Git
-ignores. So nothing can go wrong:
+Go to the folder you want to work in, and start it:
 
 ```shell
-mkdir playground
-cp -r examples/shop playground
-uv run harness -w playground/shop "What does cart.py do? Explain each function in one sentence."
+cd path/to/your/folder
+harness
 ```
 
-On a laptop, each step of the model takes 10 to 70 seconds. Before it changes a file or runs a command, it asks you:
-`y` is yes, `a` is always for this exact file or command until you exit, and Enter is no.
-
-```shell
-uv run harness -w path/to/folder             # chat about that folder
-uv run harness -w path/to/folder --continue  # continue the last conversation
-uv run harness -w path/to/folder --sandbox   # run commands in a closed-off space
-uv run harness --sessions                    # list saved conversations
-uv run harness --log ID                      # see every step of one
-```
-
-In a chat you can type:
+Then type what you want, in normal sentences. On a laptop, each step of the local model takes 10 to 70 seconds. Before it changes a file
+or runs a command, it shows exactly what will happen and asks you. "Always" means: always for this exact file or command, until you exit.
 
 | Command | What it does |
 |---|---|
-| `/new`, `/exit` | Starts a new conversation, or quits. Ctrl+C stops the current task |
+| `harness` | Starts a chat about this folder. Add `-w path/to/folder` for another one |
+| `harness "your task"` | Does one task and stops |
+| `harness --continue` | Continues the last conversation in this folder |
+| `harness --sandbox` | Runs commands in a closed-off space |
+| `harness --sessions`, `harness --log ID` | Lists saved conversations, or shows every step of one |
+| `harness --plain` | Plain text, without colors and menus |
+
+In a chat, type `/` to see all commands:
+
+| Command | What it does |
+|---|---|
+| `/plan TASK` | Makes a plan first, and starts when you agree |
 | `/undo` | Takes back the file changes of the last request |
+| `/diff` | Shows what changed in Git |
+| `/new`, `/exit` | Starts a new conversation, or quits. Ctrl+C stops the current task |
 | `/log`, `/rules` | Shows every step so far, or your permission rules |
 | `/memory`, `/remember TEXT`, `/forget TEXT` | Facts for every later conversation |
 | `/context`, `/compact` | Shows how full the model's context is, or summarizes now |
@@ -135,8 +90,15 @@ In a chat you can type:
 ## Coding examples
 
 The [practice project](examples/shop) is a tiny web shop with a bug, a failing test and an error log. All of
-these worked with the free local model. Put each one between quotes after `uv run harness -w playground/shop`, or type it
-in a chat:
+these worked with the free local model. Get a copy, and start a chat in it:
+
+```shell
+git clone https://github.com/heetkanani/ai-harness.git
+cp -r ai-harness/examples/shop shop
+cd shop
+harness
+```
+
 
 | You want to | Ask this |
 |---|---|
@@ -144,33 +106,30 @@ in a chat:
 | Find the cause of a crash | `Read app.log. What went wrong, in which file and line, and what is the likely cause?` |
 | Fix a bug | `Run: python -m unittest. Then fix the bug in cart.py and run the tests again.` |
 | Improve code | `Add type hints to every function in cart.py. Change nothing else.` |
+| Plan a bigger change | `/plan add a function apply_code(prices, code) to cart.py where SAVE10 means 10 percent off, with a test` |
 | Write new code with tests | `Write slug.py with a function slugify(title) that turns 'Hello, World!' into 'hello-world'. Then write test_slug.py with three tests and run: python -m unittest test_slug` |
 
 The last one is hard for a small model. In our run, one of its own tests was wrong. It needed three tries, and in the end it
 changed that test. So always read what it wrote, also when all tests pass.
 
-**Use it on your own project:**
+**On your own project:**
 
-```shell
-uv run harness -w path/to/your/project
-```
-
-- Commit your work first. Then `git diff` shows exactly what the agent changed.
+- Commit your work first. Then `/diff` shows exactly what the agent changed.
 - Name the file and the command, as in the examples. A small model does better with one clear task at a time.
 - `/undo` takes back files it wrote, but not what a command did.
-- **Don't let it change a file of more than 8,000 characters**, which is about 200 lines. It only reads the first part, but it
-  writes the whole file again, so the rest can get lost. Asking questions about a long file is safe.
 
 ## More
 
 To add your own instructions, checks and outside tools, start with the [examples](examples/README.md).
 
-To see phases 5 to 10 at work with your own model, run `uv run python examples/try_all.py`. This takes about 10 minutes.
+To see phases 5 to 15 at work with your own model, run
+`uv run python examples/try_all.py` in a copy of this project. This takes about 25 minutes.
 
 ## Settings
 
-You don't need any for the local model. To change one, put it in a file called `.env` in the `ai-harness` folder, or in a
-real environment variable, which wins.
+`harness --setup` makes these for you. To change one later, open `settings.env` in the `.ai-harness` folder in your home folder. A real
+environment variable wins over that file. So does a file called `.env` in the folder where you start it, but only after you said that you
+trust it, because it could send your chat to someone else. [.env.example](.env.example) shows how to write them.
 
 | Setting | What it is | Standard value |
 |---|---|---|
@@ -188,7 +147,8 @@ real environment variable, which wins.
 - You can allow, ask about or block actions in `.ai-harness/permissions.json` in your
   home folder. See [permissions](docs/phase-2-permissions.md).
 - Block rules catch common commands, not every possible way to do something.
-- Its file tools can't leave the folder you chose, and can't open `.env` files.
+- Its file tools can't leave the folder you chose, and can't open `.env` files. Searching and the Git tools don't show the model
+  files that it may not read.
 - **A command you approve can do anything you can do on your computer.** Read it first, or
   use [`--sandbox`](docs/phase-10-sandbox-and-undo.md).
 - Hooks and MCP servers are programs that run with all your rights, also with `--sandbox`. Only add
@@ -196,6 +156,7 @@ real environment variable, which wins.
 - Conversations are saved as plain text in `.ai-harness/sessions` in your home
   folder, including the contents of files the agent read. Delete a file to remove one. Copies for
   `/undo` are in `.ai-harness/undo`.
+- An API key that you give to `harness --setup` is plain text in `.ai-harness/settings.env`. Never share that file.
 - Remembered facts are plain text in `.ai-harness/memory.md`. Don't save passwords.
 - With a local model, your data stays on your computer, unless you connect outside tools. With an API
   key, your messages, remembered facts, any files the agent reads and the path of your folder are sent to
@@ -220,17 +181,25 @@ It was built one phase at a time. Each phase has a page that explains the idea i
 8. [Sharing](docs/phase-8-sharing.md)
 9. [MCP: tools from other programs](docs/phase-9-mcp.md)
 10. [Sandbox and undo](docs/phase-10-sandbox-and-undo.md)
+11. [Easy setup](docs/phase-11-easy-setup.md)
+12. [Safe file editing](docs/phase-12-file-editing.md)
+13. [A better screen](docs/phase-13-better-screen.md)
+14. [Planning](docs/phase-14-planning.md)
+15. [Search and Git](docs/phase-15-search-and-git.md)
+16. [Publishing](docs/phase-16-publishing.md)
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
 
 ## Update or remove it
 
-To update, run `git pull`, `uv sync` and, for the local model, `ollama create ai-harness -f Modelfile`.
+To update, run `uv tool upgrade learn-ai-harness`, and then `harness --setup` to see if the model needs something new.
 
-To remove it, delete this folder and the `.ai-harness` folder in your home folder. Then run
+To remove it, run `uv tool uninstall learn-ai-harness` and delete the `.ai-harness` folder in your home folder. Then run
 `ollama rm ai-harness` and `ollama rm qwen3.5:4b`.
 
 ## Work on it
 
-`uv run pytest` runs the tests with a fake model, and `uv run harness-eval` measures how well the real
+Clone this project and run `uv sync` in it. Then `uv run harness` starts your own copy, `uv run pytest` runs the tests with a fake model, and `uv run harness-eval` measures how well the real
 one does. See [CONTRIBUTING.md](CONTRIBUTING.md), and the [checklist](docs/test-checklist.md) for
 trying everything by hand.
 

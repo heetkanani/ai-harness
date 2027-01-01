@@ -12,6 +12,7 @@ git clone https://github.com/heetkanani/ai-harness.git
 cd ai-harness
 uv sync
 uv run pytest
+uv run harness    # your own copy of the program
 ```
 
 The tests use a fake model, so they are free. They take about a minute. GitHub also runs them on
@@ -33,7 +34,8 @@ settings. On a laptop it is slow, and with your own API key it costs money.
 
 ## The rules of this project
 
-- **Only Python's standard library** when it runs. No frameworks, so you can read every part.
+- **No frameworks**, so you can read every part. Only the screen uses packages: `rich` and `prompt_toolkit`. Everything else is
+  Python's standard library.
 - **One idea per file.** Each file starts with a short explanation of its idea.
 - **Plain English** in messages, comments and docs. Someone new to AI should understand it.
 - **Less code is better.** Only add what is needed now.

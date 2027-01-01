@@ -1,5 +1,5 @@
 {
-  "about": "write_file replaces the whole file, so the model must keep every other line as it was.",
+  "about": "Every other line must stay as it was, also the one that looks almost the same.",
   "task": "Change the port to 9090 in settings.txt. Leave everything else as it is.",
   "files": {
     "settings.txt": "# Settings for the web server\nname = Bookshop\nport = 8080\nadmin_port = 8081\n\n# Seconds\ntimeout = 30\n"

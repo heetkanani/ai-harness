@@ -7,7 +7,7 @@ One folder per conversation, and in it one numbered folder per request:
 
 The copy is made before the file is changed. If that fails, the file isn't changed at all.
 
-This only covers write_file. Changes made by commands, hooks or outside tools can't be undone.
+This covers write_file and edit_file. Changes made by commands, hooks or outside tools can't be undone.
 """
 
 import hashlib

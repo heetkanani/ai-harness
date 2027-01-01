@@ -45,7 +45,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .build import build
-from .config import Config, ConfigError, home_folder, load_config
+from .config import NO_FILE, Config, ConfigError, home_folder, load_config, trusted_file
 from .model import Model, ModelError
 from .permissions import ALLOW, BLOCK, COMMAND_JOINERS, DEFAULT_RULES, Rule, RulesError, parse_json
 from .sessions import brief
@@ -92,14 +92,21 @@ def tool_names() -> list[str]:
     """Every tool the agent really has."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         root = Path(folder)
-        return list(build(Config(), root, root / "home", None, lambda *_: "no").agent.tools)
+        tools = build(Config(), root, root / "home", None, lambda *_: "no").agent.tools.values()
+        return [tool.name for tool in tools if not tool.counts_as]  # An edit_file counts as a write_file.
 
 
 def load_evals(folder: Path, names: list[str]) -> list[Eval]:
     """The evals with these names, or all of them."""
     files = {file.stem: file for file in sorted(folder.glob("*.json"))}
     if not files:
-        raise EvalError(f"There are no evals in {folder.resolve()}. Start this from the ai-harness folder.")
+        raise EvalError(
+            f"There are no evals in {folder.resolve()}.\n"
+            "An eval is a task with a check, in a file such as evals/my-task.json. This command looks for the "
+            "folder `evals` in the folder you are in.\n"
+            "Ours are not in the installed package. To get them: "
+            "git clone https://github.com/heetkanani/ai-harness, go to that folder, and start this again."
+        )
     unknown = [name for name in names if name not in files]
     if unknown:
         raise EvalError(f"There is no eval '{unknown[0]}'. There are: {', '.join(files)}.")
@@ -285,7 +292,7 @@ def run_eval(ev: Eval, config: Config, model, folder: Path) -> Attempt:
         events.append((event, details))
 
     def approve(tool, arguments: dict, target: str) -> str:
-        return "yes" if any(rule.matches_exactly(tool.name, target) for rule in ev.allow) else "no"
+        return "yes" if any(rule.matches_exactly(tool.counts_as or tool.name, target) for rule in ev.allow) else "no"
 
     started = time.monotonic()
     try:
@@ -421,7 +428,10 @@ def main() -> int:
     if args.repeat < 1:
         parser.error("--repeat must be at least 1.")
     try:
-        config = load_config()
+        env_file = trusted_file(Path(".env"), home_folder())
+        if env_file == NO_FILE:
+            print("The settings in .env are not used. If you trust them, start harness in this folder and answer yes.")
+        config = load_config(env_file)
         evals = load_evals(Path("evals"), args.names)
         commands = [f"  {ev.name}: {text}" for ev in evals for text in ev.commands()]
         if commands and not args.allow_commands:  # The files may come from someone else.

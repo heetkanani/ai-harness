@@ -131,7 +131,7 @@ is changed.
 |---|---|
 | `src/ai_harness/subagent.py` | **New.** The `delegate` tool. Short, so start here |
 | `src/ai_harness/evals.py` | **New.** Runs evals, checks them and compares the results |
-| `evals/` | **New.** Eight small tasks |
+| `evals/` | **New.** Small tasks |
 | `src/ai_harness/build.py` | **New.** Puts all parts together, so the chat and the evals use the same agent |
 | `src/ai_harness/agent.py` | Limits how often a tool is used, knows if you said no, and adds the reminder |
 

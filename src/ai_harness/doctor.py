@@ -17,13 +17,16 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .config import Config, ConfigError, load_config
+from .config import HOME_SETTINGS, NO_FILE, Config, ConfigError, load_config, settings_places, trusted_file
+from .git import TOOL_NAMES as GIT_TOOLS
 from .hooks import HooksError, load_hooks
 from .mcp import McpError, load_servers
 from .memory import Memory, MemoryProblem
 from .model import Model, ModelError
 from .permissions import RulesError, load_permissions
+from .plan import TOOL_NAME as UPDATE_PLAN
 from .sandbox import SandboxError, make_sandbox
+from .search import TOOL_NAME as SEARCH
 from .skills import TOOL_NAME as USE_SKILL
 from .skills import load_skills
 from .subagent import TOOL_NAME as DELEGATE
@@ -68,7 +71,7 @@ def check_setup(home: Path, env_file: Path = Path(".env")) -> int:
     check_home(report, home)
     check_your_files(report, home)
     check_sandbox(report, home)
-    config = check_settings(report, env_file)
+    config = check_settings(report, env_file, home / HOME_SETTINGS)
     if config and check_server(report, config):
         check_real_request(report, config)
     if report.problems:
@@ -96,7 +99,8 @@ def check_your_files(report: Report, home: Path) -> None:
     rules, hooks, memory = home / "permissions.json", home / "hooks.json", Memory(home / "memory.md")
     tools = Workspace(Path(".")).tools() + memory.tools()
     servers = check_file(report, "MCP servers", lambda: load_servers(home / "mcp.json"))
-    tool_names = [*(tool.name for tool in tools), DELEGATE, USE_SKILL, *(servers.names if servers else [])]
+    tool_names = [tool.name for tool in tools if not tool.counts_as]
+    tool_names += [SEARCH, *GIT_TOOLS, DELEGATE, UPDATE_PLAN, USE_SKILL, *(servers.names if servers else [])]
     if rules.exists():  # Loading would create it, and a check must not do that.
         check_file(report, "Permission rules", lambda: load_permissions(rules, tool_names))
     else:
@@ -127,22 +131,27 @@ def check_sandbox(report: Report, home: Path) -> None:
         report.show("SKIP", f"The sandbox. You only need it for --sandbox. {error}")
 
 
-def check_settings(report: Report, env_file: Path) -> Config | None:
+def check_settings(report: Report, env_file: Path, home_file: Path) -> Config | None:
     file = env_file.absolute()
     if not file.exists() and Path(f"{file}.txt").exists():  # Notepad adds .txt, and Windows hides that.
         report.fix(f"Your settings file is called .env.txt, so it is not used. Rename it to .env\n(in {file.parent})")
         return None
     try:
-        config = load_config(file)
+        if trusted_file(file, home_file.parent) == NO_FILE:
+            report.show("SKIP", f"The settings in {file}, because you didn't say that you trust them.\n"
+                        "To use them, start harness in this folder and answer yes.")
+            file = NO_FILE
+        config = load_config(file, home_file)
         if config.api_key != Config.api_key:
             report.secret = config.api_key
         address = urlsplit(config.base_url)
         if address.scheme not in ("http", "https") or not address.hostname:
             raise ConfigError("HARNESS_BASE_URL must be an address that starts with http:// or https://.")
     except (ConfigError, ValueError) as error:
-        report.fix(f"Settings: {error}\nCorrect it in {file}, or in your environment variables.")
+        report.fix(f"Settings: {error}\nCorrect it in your environment variables, in {env_file.absolute()} or in {home_file}.")
     else:
-        source = file if file.exists() else f"standard settings, because there is no .env in {file.parent}"
+        places = settings_places(file, home_file)
+        source = f"From {', then '.join(places)}" if places else "These are the standard settings"
         report.ok(f"Settings: {config.model} at {config.base_url}\n({source})")
         return config
     return None
@@ -175,8 +184,9 @@ def check_server(report: Report, config: Config) -> bool:
         if is_local(config) or config.api_key not in ("", Config.api_key, "your-key-here"):
             return True
         report.fix(
-            "There is no API key for this provider. Set HARNESS_API_KEY.\n"
-            "If HARNESS_BASE_URL is in your .env file, the key must be in that file too."
+            "There is no API key for this provider. Run: harness --setup\n"
+            "Or set HARNESS_API_KEY yourself. It must be in the same place as HARNESS_BASE_URL. If the address is in\n"
+            "a .env file, for example, the key must be in that file too. So your key never goes to another server."
         )
         return False
     report.ok("Ollama is running")
@@ -200,7 +210,7 @@ def ask(url: str, body: dict | None = None) -> dict:
 def check_ollama_model(report: Report, config: Config, server: str, names: list[str]) -> bool:
     if config.model not in names and f"{config.model}:latest" not in names:
         if config.model == Config.model:
-            how = "Run this in the ai-harness folder: ollama create ai-harness -f Modelfile"
+            how = "Run: harness --setup"
         else:
             how = f"Correct HARNESS_MODEL. You have: {', '.join(names) or 'no models yet'}"
         report.fix(f"The model {config.model} does not exist yet.\n{how}")

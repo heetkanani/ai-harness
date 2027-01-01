@@ -99,7 +99,7 @@ def test_denied_write_does_not_happen(tmp_path):
         ("read_file", "[]", "JSON object"),
         ("read_file", "[" * 100_000, "Error"),
         ("read_file", {}, "Missing: ['path']"),
-        ("read_file", {"path": 5}, "Not text: ['path']"),
+        ("read_file", {"path": [5]}, "Not text: ['path']"),
         ("read_file", {"path": "nope.txt"}, "does not exist"),
     ],
 )

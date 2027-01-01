@@ -1,7 +1,6 @@
 """The terminal interface: reads your input, shows progress, asks for approval."""
 
 import argparse
-import json
 import signal
 import sys
 import time
@@ -9,16 +8,19 @@ from pathlib import Path
 from typing import Callable
 
 from .agent import Agent
-from .build import Progress, build
-from .config import Config, ConfigError, home_folder, load_config
+from .build import build
+from .config import NO_FILE, Config, ConfigError, home_folder, is_trusted, load_config, project_settings, trust
 from .context import SUMMARIZE_AT, estimate
 from .doctor import check_setup
+from .git import changes_for_you
 from .hooks import HooksError
 from .mcp import McpError
 from .memory import Memory, MemoryProblem
-from .model import Model, ModelError, Reply
+from .model import Model, ModelError
 from .permissions import RulesError
+from .plan import DO_THE_PLAN, PLAN_FIRST
 from .sandbox import SandboxError, make_sandbox
+from .screen import About, Screen, make_screen
 from .sessions import (
     Session,
     SessionError,
@@ -29,96 +31,32 @@ from .sessions import (
     list_sessions,
     one_line,
 )
+from .setup import run_setup
 from .skills import Skill, SkillProblem, find_skill, skill_request
 from .text import printable
-from .tools import Tool
+from .tools import ToolError, Workspace
 from .undo import Changes
 
-HELP = (
-    "Commands: /new starts a fresh conversation, /undo takes back the last file changes, "
-    "/log shows every step so far, "
-    "/rules shows permissions, /exit quits. Ctrl+C stops the current task.\n"
-    "Memory: /memory lists what is remembered, /remember TEXT adds a fact, /forget TEXT deletes one.\n"
-    "Space: /context shows how full the model's context is, /compact summarizes older messages now.\n"
-    "Yours: /skills lists your skills, /NAME TEXT uses one, /hooks shows your hooks, /mcp your outside tools."
-)
-
-
-def ask_approval(tool: Tool, arguments: dict, target: str) -> str:
-    """Show exactly what will happen. `target` is the real path or command, shown last."""
-    thing = tool.target_name
-    shown = {k: v for k, v in arguments.items() if k != tool.target_argument}
-    if tool.target_argument:
-        shown[thing] = target
-    print(f"\n  The model wants to use {tool.name}:")
-    for name, value in shown.items():
-        name = one_line(printable(name))  # For a tool from another program, the model chooses these too.
-        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-        lines = printable(text).splitlines()
-        if len(lines) <= 1:
-            print(f"    {name}: {''.join(lines)}")
-        else:  # Start on a new line, so the indentation of code stays readable.
-            print(f"    {name}:")
-            for line in lines:
-                print(f"      | {line}")
-    print(f"  y = yes, a = always for this exact {thing} until you exit, Enter = no")
-    try:
-        answer = input("  Allow this? [y/a/N] ").strip().lower()
-    except EOFError:
-        print("(no input, so denied)")
-        return "no"
-    return {"y": "yes", "yes": "yes", "a": "always", "always": "always"}.get(answer, "no")
-
-
-class TerminalProgress(Progress):
-    """Prints what the loop is doing, so you can watch it work."""
-
-    def __init__(self, context_tokens: int):
-        self.context_tokens = context_tokens
-        self.started = 0.0
-        self.mark = "  "  # Starts every line, so you can see which ones are from a helper.
-
-    def thinking(self) -> None:
-        self.started = time.monotonic()
-        print(f"{self.mark}... waiting for the model", flush=True)
-
-    def reply(self, reply: Reply) -> None:
-        seconds = time.monotonic() - self.started
-        full = round(100 * (reply.input_tokens + reply.output_tokens) / self.context_tokens)
-        print(
-            f"{self.mark}[model: read {reply.input_tokens} tokens, wrote {reply.output_tokens}, {seconds:.1f}s, "
-            f"context {full}% full]"
-        )
-        if reply.message.get("tool_calls") and reply.message["content"].strip():
-            print(f"{self.mark}{printable(reply.message['content'].strip())}")
-
-    def full(self, percent: int) -> None:
-        print(f"{self.mark}[context is {percent}% full, so older messages are being summarized. This can take a while]")
-
-    def summary(self, percent: int) -> None:
-        print(f"{self.mark}[summarized: context is now about {percent}% full]")
-
-    def tool(self, name: str, arguments: str, result: str) -> None:
-        limit = 400 if name in ("remember", "forget") else 100  # Facts are always shown in full.
-        shown = brief(arguments, limit)
-        if name == "run_command":  # Never shortened: it may have run without asking you.
-            try:
-                shown = one_line(str(json.loads(arguments)["command"]))
-            except (ValueError, KeyError, TypeError, RecursionError):
-                pass
-        print(f"{self.mark}[tool: {printable(brief(name, 100))} {printable(shown)}]")
-        print(f"{self.mark}    -> {printable(brief(result, limit))}")
-
-    def servers_start(self, names: list[str]) -> None:
-        print(printable(f"Starting MCP servers: {', '.join(names)}..."), flush=True)
-
-    def helper_start(self, task: str) -> None:
-        print(f"  [a helper starts: {printable(brief(task, 300))}]")
-        self.mark = "  | "
-
-    def helper_end(self) -> None:
-        self.mark = "  "
-        print("  [the helper is done]")
+PACKAGE = "learn-ai-harness"  # Our name on PyPI, as in pyproject.toml.
+COMMANDS = {
+    "/help": "Show these commands",
+    "/new": "Start a fresh conversation",
+    "/plan": "TASK  Make a plan first, and do it once you agree",
+    "/undo": "Take back the last file changes",
+    "/diff": "Show what changed in git",
+    "/log": "Show every step so far",
+    "/rules": "Show your permission rules",
+    "/memory": "Show what is remembered",
+    "/remember": "TEXT  Remember a fact",
+    "/forget": "TEXT  Forget a fact",
+    "/context": "Show how full the model's context is",
+    "/compact": "Summarize older messages now",
+    "/skills": "Show your skills. /NAME TEXT uses one",
+    "/hooks": "Show your hooks",
+    "/mcp": "Show your outside tools",
+    "/exit": "Quit. Ctrl+C stops the current task",
+}
+HELP = "\n".join(f"{name:<10} {what}" for name, what in COMMANDS.items())
 
 
 def main() -> int:
@@ -133,6 +71,7 @@ def main() -> int:
     parser.add_argument(
         "--sandbox", action="store_true", help="Run commands in a closed-off space, without internet."
     )
+    parser.add_argument("--plain", action="store_true", help="Plain text, without colors and menus.")
     which = parser.add_mutually_exclusive_group()
     which.add_argument(
         "-c", "--continue", dest="latest", action="store_true",
@@ -142,11 +81,18 @@ def main() -> int:
     which.add_argument("--sessions", action="store_true", help="List saved conversations and exit.")
     which.add_argument("--log", metavar="ID", help="Show every step of a conversation and exit.")
     which.add_argument("--check", action="store_true", help="Check your setup and exit.")
+    which.add_argument("--setup", action="store_true", help="Choose a model, get everything ready and exit.")
+    which.add_argument("--version", action="store_true", help="Show the version and exit.")
     args = parser.parse_args()
+    if args.version:
+        from importlib.metadata import version  # Slow to load, and only needed here.
+
+        print(f"{PACKAGE} {version(PACKAGE)}")
+        return 0
     if not args.workspace.is_dir():
         parser.error(f"'{args.workspace}' is not a folder.")
-    if args.task and (args.sessions or args.check or args.log is not None):
-        parser.error("--sessions, --log and --check only show information, so they can't be used with a task.")
+    if args.task and (args.sessions or args.check or args.setup or args.log is not None):
+        parser.error("--sessions, --log, --check and --setup don't start the agent, so they can't be used with a task.")
 
     try:
         return start(args)
@@ -185,7 +131,9 @@ def choose_session(args: argparse.Namespace, folder: Path, root: Path) -> Summar
     return None
 
 
-def open_session(args: argparse.Namespace, folder: Path, root: Path, config: Config) -> tuple[Session, list[dict]]:
+def open_session(
+    args: argparse.Namespace, folder: Path, root: Path, config: Config, screen: Screen
+) -> tuple[Session, list[dict]]:
     """Returns the session to save to, and the earlier messages to continue from."""
     chosen = choose_session(args, folder, root)
     if chosen is None:
@@ -194,11 +142,7 @@ def open_session(args: argparse.Namespace, folder: Path, root: Path, config: Con
     if chosen.servers and config.base_url not in chosen.servers:
         print("This conversation was held with: " + printable(", ".join(sorted(chosen.servers))))
         print(f"Continuing sends all of it to: {printable(config.base_url)}")
-        try:
-            agreed = input("Continue? [y/N] ").strip().lower() in ("y", "yes")
-        except EOFError:
-            agreed = False
-        if not agreed:
+        if not screen.agrees("Continue?"):
             raise SessionError("Not continued, so nothing was sent.")
 
     session = Session(chosen.path, root, config.model, config.base_url)
@@ -211,6 +155,21 @@ def open_session(args: argparse.Namespace, folder: Path, root: Path, config: Con
     return session, chosen.messages
 
 
+def choose_settings(screen: Screen, home: Path, env_file: Path = Path(".env")) -> Config:
+    """Your settings. A project's own .env only counts if you agree, because it could send your chat anywhere."""
+    wanted = project_settings(env_file)
+    if not wanted or is_trusted(wanted, env_file, home):
+        return load_config(env_file)
+    config = load_config(env_file)
+    print(f"The file {printable(str(env_file.resolve()))} has settings for the harness: {', '.join(wanted)}")
+    print(f"Then all you type, and every file it reads, goes to {printable(config.model)} at {printable(config.base_url)}")
+    if screen.agrees("Did you make this file yourself, or do you trust it?"):
+        trust(wanted, env_file, home)
+        return config
+    print("It is not used. Your own settings are.")
+    return load_config(NO_FILE)
+
+
 def start(args: argparse.Namespace) -> int:
     for name in ("SIGTERM", "SIGHUP"):  # Such as closing the terminal. Exit in the normal way, so all is cleaned up.
         if hasattr(signal, name):
@@ -220,23 +179,26 @@ def start(args: argparse.Namespace) -> int:
     if args.sessions:
         print_sessions(folder)
         return 0
+    if args.setup:
+        return run_setup(home)
     if args.check:
         return check_setup(home)
     if args.log is not None:
         print(printable(describe_log(find_session(folder, args.log).path)))
         return 0
 
+    screen = make_screen(args.plain)
     try:
-        config = load_config()
+        config = choose_settings(screen, home)
     except ConfigError as error:
         print(f"Problem with your settings: {printable(str(error))}", file=sys.stderr)
         return 2
-    progress = TerminalProgress(config.context_tokens)
+    screen.context_tokens = config.context_tokens
     try:
         if args.sandbox:
             print("Testing the sandbox...", flush=True)
         sandbox = make_sandbox(home, args.workspace) if args.sandbox else None
-        harness = build(config, args.workspace, home, Model(config), ask_approval, progress, sandbox)
+        harness = build(config, args.workspace, home, Model(config), screen.approve, screen, sandbox)
         memory, skills = harness.memory, harness.skills
         remembered, left_out = len(memory.facts()), memory.for_prompt()[1]
     except (RulesError, HooksError, McpError, MemoryProblem, SandboxError) as error:
@@ -251,40 +213,44 @@ def start(args: argparse.Namespace) -> int:
         return 2
     agent, hooks, workspace = harness.agent, harness.hooks, harness.workspace
 
-    print(printable(one_line(f"Model: {config.model} at {config.base_url}")))
-    print(printable(one_line(f"Workspace: {workspace.root}")))
-    print(f"Rules: {harness.permissions.source}")
-    print(f"Memory: {remembered} fact(s) in {memory.file}")
+    lines = [
+        one_line(f"Model: {config.model} at {config.base_url}"),
+        one_line(f"Workspace: {workspace.root}"),
+        f"Rules: {harness.permissions.source}",
+        f"Memory: {remembered} fact(s) in {memory.file}",
+    ]
     if left_out:
-        print(f"  Memory is too long, so the last {left_out} fact(s) are not used. Delete some lines.")
+        lines.append(f"  Memory is too long, so the last {left_out} fact(s) are not used. Delete some lines.")
     if skills:
-        print(f"Skills: {', '.join(skill.name for skill in skills)}")
-    for problem in harness.skill_problems:
-        print(f"  Not usable: {printable(problem)}")
+        lines.append(f"Skills: {', '.join(skill.name for skill in skills)}")
+    lines += [f"  Not usable: {problem}" for problem in harness.skill_problems]
     if hooks.count():
-        print(f"Hooks: {hooks.count()} in {hooks.file}")
+        lines.append(f"Hooks: {hooks.count()} in {hooks.file}")
     if sandbox:
-        print(f"Sandbox: commands run in {sandbox.name}")
-    for problem in harness.servers.problems:
-        print(f"  MCP: {printable(problem)}")
+        lines.append(f"Sandbox: commands run in {sandbox.name}")
+    lines += [f"  MCP: {problem}" for problem in harness.servers.problems]
+    screen.about = About(config.model, str(workspace.root), sandbox.name if sandbox else "")
+    screen.commands = COMMANDS | {f"/{skill.name}": f"Skill: {skill.description}" for skill in skills}
+    screen.welcome(lines)
 
-    session, earlier = open_session(args, folder, workspace.root, config)
+    session, earlier = open_session(args, folder, workspace.root, config, screen)
     # Looks up `session` each time, because /new replaces it.
     keep_copies = lambda: Changes(home / "undo" / session.id, workspace.root)
     harness.changes = keep_copies()
     harness.log_to(lambda event, **details: session.write(event, **details))
-    hooks.show = lambda text: print(f"  [hook] {printable(text)}")
+    hooks.show = screen.note
     try:
         agent.reset(earlier)
 
         if args.task:
             harness.changes.start_request()
-            return 0 if handle(agent, skills, args.task) else 1
+            return 0 if handle(agent, screen, skills, args.task) else 1
 
-        print(HELP)
+        print("Type what you want, or /help to see all commands.")
         while True:
             try:
-                text = input("\nYou: ").strip()
+                screen.about.context_percent = agent.meter.percent(agent.meter.used(agent.messages, agent.schemas()))
+                text = screen.read()
             except (EOFError, KeyboardInterrupt):
                 try:  # On Windows, Ctrl+C can arrive just after the prompt has ended.
                     time.sleep(0.2)
@@ -296,7 +262,9 @@ def start(args: argparse.Namespace) -> int:
                 continue
             if text == "/exit":
                 return 0
-            if text == "/new":
+            if text == "/help":
+                print(HELP)
+            elif text == "/new":
                 session.close()
                 session = Session.new(folder, workspace.root, config.model, config.base_url)
                 harness.changes = keep_copies()
@@ -306,11 +274,13 @@ def start(args: argparse.Namespace) -> int:
             elif text == "/log":
                 print(printable(describe_log(session.path)) if session.path.exists() else "Nothing yet.")
             elif text == "/undo":
-                run_undo(agent, harness.changes)
+                run_undo(agent, harness.changes, screen)
+            elif text == "/diff":
+                show_diff(workspace)
             elif text == "/context":
                 print(describe_context(agent))
             elif text == "/compact":
-                run_compact(agent)
+                run_compact(agent, screen)
             elif text == "/rules":
                 print(printable(harness.permissions.describe()))
             elif text.split()[0] in ("/memory", "/remember", "/forget"):
@@ -324,44 +294,45 @@ def start(args: argparse.Namespace) -> int:
                 print(printable(hooks.describe()))
             else:
                 harness.changes.start_request()
-                handle(agent, skills, text)
+                handle(agent, screen, skills, text)
     finally:
         harness.servers.close()
         session.close()
 
 
-def run_undo(agent: Agent, changes: Changes) -> None:
+def show_diff(workspace: Workspace) -> None:
+    try:
+        print(printable(changes_for_you(workspace)))
+    except (ToolError, OSError) as error:
+        print(printable(str(error)))
+    except KeyboardInterrupt:
+        print("\nStopped.")
+
+
+def run_undo(agent: Agent, changes: Changes, screen: Screen) -> None:
     """Show what would be taken back, and do it if you agree."""
     try:
         found = changes.last()
         if not found:
-            print("Nothing to undo. This only takes back files that the agent wrote with write_file.")
+            print("Nothing to undo. This only takes back files that the agent wrote itself, not what a command did.")
             return
         print("The last request that changed files:")
         for change in found:
             what = "goes back to how it was" if change.copy else "is new, so it will be deleted"
             later = ". It was CHANGED AFTER that, and those changes are lost too" if changes.changed_since(change) else ""
             print(printable(f"  {change.file} {what}{later}"))
-        if not agrees("Undo this? [y/N] "):
+        if not screen.agrees("Undo this?"):
             print("Nothing was changed.")
             return
         said = "\n".join(changes.undo())
         print(printable(said))
-        if changes.last() == found and agrees("Skip this one, so /undo can go on to earlier changes? [y/N] "):
+        if changes.last() == found and screen.agrees("Skip this one, so /undo can go on to earlier changes?"):
             print(f"Skipped. The old files are in {changes.skip()}")
         agent.note(f"I undid your last file changes:\n{said}\nRead a file again before you change it.")
     except (OSError, SessionError) as error:
         print(f"Undo had a problem: {printable(str(error))}", file=sys.stderr)
     except KeyboardInterrupt:
         print("\nStopped, maybe halfway. Type /undo again to finish.")
-
-
-def agrees(question: str) -> bool:
-    try:
-        return input(question).strip().lower() in ("y", "yes")
-    except (EOFError, KeyboardInterrupt):
-        print()
-        return False
 
 
 def describe_context(agent: Agent) -> str:
@@ -378,13 +349,15 @@ def describe_context(agent: Agent) -> str:
     )
 
 
-def run_compact(agent: Agent) -> None:
+def run_compact(agent: Agent, screen: Screen) -> None:
     try:
         if not agent.summarize(agent.schemas()):
             print("This conversation is still short, so there is nothing to summarize.")
     except (ModelError, SessionError) as error:
+        screen.stop()
         print(f"Not summarized: {printable(str(error))}", file=sys.stderr)
     except KeyboardInterrupt:
+        screen.stop()
         print("\nStopped. Nothing was changed.")
 
 
@@ -420,32 +393,56 @@ def describe_skills(skills: list[Skill], problems: list[str], folder: Path) -> s
     return printable("\n".join([*lines, f"Your skills are in {folder}. Changes count after a restart."]))
 
 
-def handle(agent: Agent, skills: list[Skill], text: str) -> bool:
-    """A request, or a skill you start yourself with "/name some text"."""
+def handle(agent: Agent, screen: Screen, skills: list[Skill], text: str) -> bool:
+    """A request, or a command that starts one: "/plan some task", or a skill with "/name some text"."""
     if not text.startswith("/"):
-        return run_turn(agent, text)
+        return run_turn(agent, screen, text)
     name, *rest = text.split(maxsplit=1)
+    typed = rest[0] if rest else ""
+    if name == "/plan":
+        return run_plan(agent, screen, typed)
     try:
         skill = find_skill(skills, name)
     except SkillProblem as error:
         print(f"{HELP}\n{printable(str(error))}")
         return False
-    typed = rest[0] if rest else ""
-    return run_turn(agent, skill_request(skill, typed), typed)
+    return run_turn(agent, screen, skill_request(skill, typed), typed)
 
 
-def run_turn(agent: Agent, text: str, typed: str | None = None) -> bool:
+def run_plan(agent: Agent, screen: Screen, task: str) -> bool:
+    """First only a plan, and the work once you agree."""
+    if not task:
+        print("Say what the plan is for, such as: /plan add a discount code to the shop")
+        return False
+    agent.planning = True
+    try:
+        if not run_turn(agent, screen, PLAN_FIRST.format(task=task), task):
+            return False
+    finally:
+        agent.planning = False
+    if not screen.agrees("Do this plan now?"):
+        print("Nothing was changed. Say what should be different, or use /plan again.")
+        return True
+    return run_turn(agent, screen, DO_THE_PLAN, task)
+
+
+def run_turn(agent: Agent, screen: Screen, text: str, typed: str | None = None) -> bool:
     try:
         answer = agent.run(text, typed)
-        print(f"\nAgent: {printable(answer)}")
+        screen.answer(answer)
         agent.hooks.after_reply(answer)
         return True
     except ModelError as error:
+        screen.stop()
         print(f"\nModel problem: {printable(str(error))}", file=sys.stderr)
     except SessionError as error:
+        screen.stop()
         print(f"\nStopped, because this step can't be saved. {printable(str(error))}", file=sys.stderr)
     except KeyboardInterrupt as error:  # The sandbox may have something to say.
+        screen.stop()
         print(printable(f"\nStopped. {error}".rstrip()))
+    finally:
+        screen.stop()
     return False
 
 
