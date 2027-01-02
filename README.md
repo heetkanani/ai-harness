@@ -15,9 +15,19 @@ you can read and understand.
 - **All the usual parts.** It has permissions, memory, skills, hooks, helpers, outside tools (MCP), planning,
   a sandbox and undo.
 
-This is what it looks like when it fixes a bug. It is a real run with the free local model:
+This is what it looks like when it fixes a bug. All pictures are real runs with the free local model:
 
 ![The harness in a terminal. It searched for a word, read cart.py, and now asks "Allow this change?". The old line is red and the new line is green. The answers are: Yes, Yes and always for this file, No.](docs/images/harness-screen.png)
+
+Here it does the whole job. It runs the tests and one fails. Then it fixes the bug, and runs the tests again. It asks before every command and every change:
+
+![The harness in a terminal. It ran python -m unittest, and one of three tests failed. It read cart.py, explained the bug and changed one line. It ran the tests again, and the result is OK.](docs/images/fix-and-test.png)
+
+It can also find out why a program crashed. Here it reads an error log:
+
+![The harness in a terminal. It read app.log, and names the file checkout.py, line 42, the TypeError, and the likely cause: the customer has no address.](docs/images/find-a-crash.png)
+
+You can try these yourself with the [coding examples](#coding-examples).
 
 **Start here:** [set it up](#setup) with two commands. Then [try everything](docs/try-everything.md), step by step. That takes about 45 minutes.
 
@@ -129,6 +139,38 @@ harness-eval find-a-fact                      # phase 7: a small exam for the mo
 ```
 
 The [guide](docs/try-everything.md) shows the same things in an easier order, and explains more.
+
+### In your own repo
+
+You can also test it on a project of your own. Commit your work first, and start it there:
+
+```shell
+cd path/to/your/repo
+harness
+```
+
+Type these from top to bottom. Replace `FILE` with a small code file of yours, such as `src/app.py`.
+
+| Phase | Type this | It works if |
+|---|---|---|
+| 1 Reading files | `What does FILE do?` | It reads the file and explains it |
+| 5 Context | `/context` | You see how full the model's memory is |
+| 6 Skills | `/review FILE` | It looks for bugs |
+| 7 Helpers | `Let a helper read FILE and report which functions it has.` | A second agent reads it and reports back |
+| 13 Screen | `/` | You see all commands. Delete the `/` again |
+| 15 Search | `Which files mention the word import?` | It names files of your project |
+| 2 Permissions | `Create hello.txt with the text hello` | It asks. Press `n`, and no file is made |
+| 6 Hooks | `Create key.txt with exactly this text: sk-abcdef1234567890abcd` | It is blocked, and you are not even asked |
+| 12 Editing | `Add a one-line comment at the top of FILE that says what it does. Change nothing else.` | You see the change first. Press `y` |
+| 15 Git | `/diff` | It shows that one change |
+| 10 Undo | `/undo` and `y` | The comment is gone |
+| 14 Planning | `/plan create SUMMARY.md with a short summary of FILE` | You see the steps first. Press `y`, and `y` again for the file |
+| 10 Undo | `/undo` and `y` | `SUMMARY.md` is gone |
+| 4 Memory | `/remember My exam is on January 14`, then `/new`, then `When is my exam?` | It knows the date. `/forget exam` deletes it |
+| 9 Outside tools | `Use the notes tool to save this note: buy milk` | It asks. Press `y`, and the note is saved |
+| 3 Saved chats | `/exit`, then `harness --continue`, then `/log` | You are back in the same chat, and see every step |
+
+At the end, type `/exit` and run `git status`. It should show no changes.
 
 ## Coding examples
 
